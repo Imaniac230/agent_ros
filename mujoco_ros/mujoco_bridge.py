@@ -2,20 +2,33 @@ import time
 import rclpy
 import math
 import atomics
+import torch
 import gymnasium as gym
 import numpy as np
 from threading import Thread, Lock
 from rclpy.node import Node
 
 from std_msgs.msg import Float32
+from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Imu
 
+from omegaconf import OmegaConf
+
+from ddiffpg.models.diffusion_mlp import DiffusionPolicy
+from ddiffpg.utils.torch_util import add_embedding, RunningMeanStd
+
 import diffusion_controller
+from diffusion_controller.utils.model_util import load_model
 
 
 class MujocoBridge(Node):
     def __init__(self):
         super().__init__("mujoco_bridge")
+
+        self.declare_parameter("agent_path", "")
+        self._agent_path = (
+            self.get_parameter("agent_path").get_parameter_value().string_value
+        )
 
         self._namespace = "/orpheusxr_1/"
 
@@ -27,10 +40,15 @@ class MujocoBridge(Node):
         self._rear_left_speed: float = 0.0
         self._rr_lock = Lock()
         self._rear_right_speed: float = 0.0
+        self._cmd_vel_lock = Lock()
+        self._cmd_vel = Twist()
 
         self._mj_imu_lock = Lock()
         self._mj_imu = Imu()
 
+        self.get_logger().info(
+            "Initializing target wheel speed subscribers from analytical kinematics."
+        )
         self.front_left_subscription = self.create_subscription(
             Float32,
             self._namespace + "chassis/left_side/front_wheel_target_speed",
@@ -55,7 +73,12 @@ class MujocoBridge(Node):
             self.rear_right_callback,
             10,
         )
+        self.get_logger().info("Initializing twist subscriber for agent kinematics.")
+        self.cmd_vel_subscription = self.create_subscription(
+            Twist, self._namespace + "chassis/cmd_vel", self.cmd_vel_callback, 10
+        )
 
+        self.get_logger().info("Initializing IMU publisher from MuJoCo data.")
         self.mj_imu_publisher = self.create_publisher(
             Imu, self._namespace + "sensors/mujoco/imu", 10
         )
@@ -86,55 +109,139 @@ class MujocoBridge(Node):
         with self._rr_lock:
             self._rear_right_speed = 2 * math.pi * msg.data
 
+    def cmd_vel_callback(self, msg):
+        with self._cmd_vel_lock:
+            self._cmd_vel = msg
+
     def mj_imu_callback(self):
         with self._mj_imu_lock:
             self.mj_imu_publisher.publish(self._mj_imu)
 
+    def kinematic_action(self) -> np.ndarray:
+        with self._fl_lock:
+            fl = self._front_left_speed
+        with self._fr_lock:
+            fr = self._front_right_speed
+        with self._rl_lock:
+            rl = self._rear_left_speed
+        with self._rr_lock:
+            rr = self._rear_right_speed
+        return np.array([fl, fr, rl, rr])
+
+    def agent_action(self, cfg, obs, actor, obs_rms) -> np.ndarray:
+        if cfg.algo.obs_norm:
+            if obs_rms is not None:
+                obs["observation"] = obs_rms(
+                    torch.tensor(
+                        obs["observation"],
+                        device=cfg.device,
+                        dtype=torch.float32,
+                    ).unsqueeze(0)
+                )
+                action = actor(obs["observation"])
+            else:
+                self.get_logger().warning(
+                    "Observation normalization enabled but weights were not loaded."
+                )
+        else:
+            obs["observation"] = add_embedding(
+                torch.tensor(
+                    obs["observation"], device=cfg.device, dtype=torch.float32
+                ).unsqueeze(0),
+                torch.zeros(cfg.algo.embedding_dim, device=cfg.device),
+            )
+            action = actor(obs["observation"]).detach()
+        return action[0].cpu().numpy()
+
+    def set_target_observation(self, obs):
+        with self._cmd_vel_lock:
+            obs["desired_goal"] = [
+                self._cmd_vel.linear.x,
+                self._cmd_vel.angular.z,
+            ]
+        obs["observation"][-2:] = obs["desired_goal"] - obs["achieved_goal"]
+
+    def set_imu_data(self, env):
+        position = env.unwrapped.data.qpos.flat.copy()[3:-4]
+        # position = env.unwrapped.data.xquat.copy()[1]
+
+        velocity = env.unwrapped.data.qvel.flat.copy()[3:-4]
+        # velocity = env.unwrapped.data.cvel.copy()[1][:3]
+
+        # clamped ctrlrange before gearing
+        # torque = self.data.actuator_force.flat.copy()
+        # full after gearing
+        # torque = self.data.qfrc_actuator.flat.copy()
+        # exclude torques of base
+        # torque = torque[6:]
+
+        # without gravity (and other external forces?)
+        # acceleration = env.unwrapped.data.qacc.flat.copy()[:3]
+        # including gravity (and other external forces?)
+        acceleration = env.unwrapped.data.cacc.copy()[1][-3:]
+        acceleration = env.unwrapped.base_transform[0:3, 0:3].T @ acceleration
+
+        with self._mj_imu_lock:
+            self._mj_imu.orientation.w = position[0]
+            self._mj_imu.orientation.x = position[1]
+            self._mj_imu.orientation.y = position[2]
+            self._mj_imu.orientation.z = position[3]
+            self._mj_imu.angular_velocity.x = velocity[0]
+            self._mj_imu.angular_velocity.y = velocity[1]
+            self._mj_imu.angular_velocity.z = velocity[2]
+            self._mj_imu.linear_acceleration.x = acceleration[0]
+            self._mj_imu.linear_acceleration.y = acceleration[1]
+            self._mj_imu.linear_acceleration.z = acceleration[2]
+
     def run_mujoco(self):
-        env = gym.make("OrpheusLocomotion", render_mode="human")
-        env.reset()
+        def goal_sampler(np_random=None):
+            return (np.array([1.0, 0.0]), [True, False, False, False, False, True])
+
+        env = gym.make(
+            "OrpheusLocomotion-v0", goal_sampler=goal_sampler, render_mode="human"
+        )
+        obs, _ = env.reset()
+        self.set_target_observation(obs)
+
+        actor = None
+        obs_rms = None
+        cfg = None
+        if self._agent_path != "":
+            cfg = OmegaConf.load(f"{self._agent_path}/.hydra/config.yaml")
+            cfg.artifact = f"{self._agent_path}/models/model.pth"
+            cfg.device = "cpu"
+            self.get_logger().info(f"Using torch device: {cfg.device}")
+            actor = DiffusionPolicy(
+                env.observation_space["observation"].shape[0] + cfg.algo.embedding_dim,
+                env.action_space.shape[0],
+                cfg.diffusion.diffusion_iter,
+                device=cfg.device,
+            ).to(cfg.device)
+            load_model(actor, "actor", cfg)
+            obs_rms = RunningMeanStd(
+                shape=env.observation_space["observation"].shape, device=cfg.device
+            )
+            if cfg.algo.obs_norm:
+                load_model(obs_rms, "obs_rms", cfg)
+
+        inference_max: int = 0
         while bool(self._mujoco_running.load()):
-            with self._fl_lock:
-                fl = self._front_left_speed
-            with self._fr_lock:
-                fr = self._front_right_speed
-            with self._rl_lock:
-                rl = self._rear_left_speed
-            with self._rr_lock:
-                rr = self._rear_right_speed
+            if np.any(obs["desired_goal"]) and actor is not None and cfg is not None:
+                start = time.time_ns()
+                action = self.agent_action(cfg, obs, actor, obs_rms)
+                inference_millis = int(round((time.time_ns() - start) * 1e-6))
+                if inference_millis > inference_max:
+                    inference_max = inference_millis
+                print(
+                    f"inference time: {inference_millis} milliseconds (total max: {inference_max})"
+                )
+            else:
+                action = self.kinematic_action()
 
-            env.step([fl, fr, rl, rr])
+            obs, _, _, _, _ = env.step(action)
+            self.set_target_observation(obs)
 
-            position = env.unwrapped.data.qpos.flat.copy()[3:-4]
-            # position = env.unwrapped.data.xquat.copy()[1]
-
-            velocity = env.unwrapped.data.qvel.flat.copy()[3:-4]
-            # velocity = env.unwrapped.data.cvel.copy()[1][:3]
-
-            # clamped ctrlrange before gearing
-            # torque = self.data.actuator_force.flat.copy()
-            # full after gearing
-            # torque = self.data.qfrc_actuator.flat.copy()
-            # exclude torques of base
-            # torque = torque[6:]
-
-            # without gravity (and other external forces?)
-            # acceleration = env.unwrapped.data.qacc.flat.copy()[:3]
-            # including gravity (and other external forces?)
-            acceleration = env.unwrapped.data.cacc.copy()[1][-3:]
-            acceleration = env.unwrapped.base_transform[0:3, 0:3].T @ acceleration
-
-            with self._mj_imu_lock:
-                self._mj_imu.orientation.w = position[0]
-                self._mj_imu.orientation.x = position[1]
-                self._mj_imu.orientation.y = position[2]
-                self._mj_imu.orientation.z = position[3]
-                self._mj_imu.angular_velocity.x = velocity[0]
-                self._mj_imu.angular_velocity.y = velocity[1]
-                self._mj_imu.angular_velocity.z = velocity[2]
-                self._mj_imu.linear_acceleration.x = acceleration[0]
-                self._mj_imu.linear_acceleration.y = acceleration[1]
-                self._mj_imu.linear_acceleration.z = acceleration[2]
+            self.set_imu_data(env)
 
             # position_q = env.unwrapped.data.qpos.flat.copy()[:-4]
             # position_x = np.concatenate(
