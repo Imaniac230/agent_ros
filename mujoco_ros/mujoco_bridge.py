@@ -32,6 +32,7 @@ class MujocoBridge(Node):
 
         self._namespace = "/orpheusxr_1/"
 
+        self._speed_limit: float = 1.0
         self._fl_lock = Lock()
         self._front_left_speed: float = 0.0
         self._fr_lock = Lock()
@@ -126,7 +127,7 @@ class MujocoBridge(Node):
             rl = self._rear_left_speed
         with self._rr_lock:
             rr = self._rear_right_speed
-        return np.array([fl, fr, rl, rr])
+        return np.array([fl, fr, rl, rr]) / self._speed_limit
 
     def agent_action(self, cfg, obs, actor, obs_rms) -> np.ndarray:
         if cfg.algo.obs_norm:
@@ -194,12 +195,15 @@ class MujocoBridge(Node):
             self._mj_imu.linear_acceleration.z = acceleration[2]
 
     def run_mujoco(self):
-        def goal_sampler(np_random=None):
+        def manual_goal_sampler(np_random=None):
             return (np.array([1.0, 0.0]), [True, False, False, False, False, True])
 
         env = gym.make(
-            "OrpheusLocomotion-v0", goal_sampler=goal_sampler, render_mode="human"
+            "OrpheusLocomotion-v0",
+            goal_sampler=manual_goal_sampler,
+            render_mode="human",
         )
+        self._speed_limit = env.unwrapped._velocity_limit
         obs, _ = env.reset()
         self.set_target_observation(obs)
 
