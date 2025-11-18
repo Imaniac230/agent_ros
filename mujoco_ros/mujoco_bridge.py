@@ -20,6 +20,8 @@ from ddiffpg.utils.torch_util import add_embedding, RunningMeanStd
 import diffusion_controller
 from diffusion_controller.utils.model_util import load_model
 
+from spinningup_rl.sac import MLPActorCritic, ReplayBuffer
+
 
 class MujocoBridge(Node):
     def __init__(self):
@@ -28,6 +30,10 @@ class MujocoBridge(Node):
         self.declare_parameter("agent_path", "")
         self._agent_path = (
             self.get_parameter("agent_path").get_parameter_value().string_value
+        )
+        self.declare_parameter("diffusion_agent", True)
+        self._diffusion_agent = (
+            self.get_parameter("diffusion_agent").get_parameter_value().bool_value
         )
 
         self._namespace = "/orpheusxr_1/"
@@ -211,28 +217,48 @@ class MujocoBridge(Node):
         obs_rms = None
         cfg = None
         if self._agent_path != "":
-            cfg = OmegaConf.load(f"{self._agent_path}/.hydra/config.yaml")
-            cfg.artifact = f"{self._agent_path}/models/model.pth"
-            cfg.device = "cpu"
-            self.get_logger().info(f"Using torch device: {cfg.device}")
-            actor = DiffusionPolicy(
-                env.observation_space["observation"].shape[0] + cfg.algo.embedding_dim,
-                env.action_space.shape[0],
-                cfg.diffusion.diffusion_iter,
-                device=cfg.device,
-            ).to(cfg.device)
-            load_model(actor, "actor", cfg)
-            obs_rms = RunningMeanStd(
-                shape=env.observation_space["observation"].shape, device=cfg.device
-            )
-            if cfg.algo.obs_norm:
-                load_model(obs_rms, "obs_rms", cfg)
+            if self._diffusion_agent:
+                # Multi environment DDiffPG model
+                cfg = OmegaConf.load(f"{self._agent_path}/.hydra/config.yaml")
+                cfg.artifact = f"{self._agent_path}/models/model.pth"
+                cfg.device = "cpu"
+                self.get_logger().info(f"Using torch device: {cfg.device}")
+                actor = DiffusionPolicy(
+                    env.observation_space["observation"].shape[0]
+                    + cfg.algo.embedding_dim,
+                    env.action_space.shape[0],
+                    cfg.diffusion.diffusion_iter,
+                    device=cfg.device,
+                ).to(cfg.device)
+                load_model(actor, "actor", cfg)
+                obs_rms = RunningMeanStd(
+                    shape=env.observation_space["observation"].shape, device=cfg.device
+                )
+                if cfg.algo.obs_norm:
+                    load_model(obs_rms, "obs_rms", cfg)
+            else:
+                # Single environment SAC model
+                checkpoint = torch.load(
+                    f"{self._agent_path}/models/sac_OrpheusLocomotionv0_246_2025-11-18_17_20_34.pt",
+                    weights_only=False,
+                )
+                actor = MLPActorCritic(
+                    env.observation_space["observation"], env.action_space
+                )
+                actor.load_state_dict(checkpoint["ac"])
+                actor.eval()
+                cfg = "notnone"
 
         inference_max: int = 0
         while bool(self._mujoco_running.load()):
             if np.any(obs["desired_goal"]) and actor is not None and cfg is not None:
                 start = time.time_ns()
-                action = self.agent_action(cfg, obs, actor, obs_rms)
+                if self._diffusion_agent:
+                    action = self.agent_action(cfg, obs, actor, obs_rms)
+                else:
+                    action = actor.act(
+                        torch.tensor(obs["observation"], dtype=torch.float32)
+                    )
                 inference_millis = int(round((time.time_ns() - start) * 1e-6))
                 if inference_millis > inference_max:
                     inference_max = inference_millis
@@ -242,6 +268,7 @@ class MujocoBridge(Node):
             else:
                 action = self.kinematic_action()
 
+            # print(f"{[f'{a:.6f}' for a in env.data.qacc.flat.copy()[-4:]]}")
             obs, _, _, _, _ = env.step(action)
             self.set_target_observation(obs)
 
