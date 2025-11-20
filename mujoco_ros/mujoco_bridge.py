@@ -8,7 +8,7 @@ import numpy as np
 from threading import Thread, Lock
 from rclpy.node import Node
 
-from std_msgs.msg import Float32
+from std_msgs.msg import Float32, Bool
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Imu
 
@@ -50,6 +50,9 @@ class MujocoBridge(Node):
         self._cmd_vel_lock = Lock()
         self._cmd_vel = Twist()
 
+        self._reset_env: atomics.UINT = atomics.atomic(width=1, atype=atomics.UINT)
+        self._reset_env.store(int(False))
+
         self._mj_imu_lock = Lock()
         self._mj_imu = Imu()
 
@@ -83,6 +86,13 @@ class MujocoBridge(Node):
         self.get_logger().info("Initializing twist subscriber for agent kinematics.")
         self.cmd_vel_subscription = self.create_subscription(
             Twist, self._namespace + "chassis/cmd_vel", self.cmd_vel_callback, 10
+        )
+
+        self.get_logger().info(
+            "Initializing bool subscriber for environment resetting."
+        )
+        self.reset_subscription = self.create_subscription(
+            Bool, self._namespace + "chassis/drive/reset", self.reset_callback, 10
         )
 
         self.get_logger().info("Initializing IMU publisher from MuJoCo data.")
@@ -119,6 +129,9 @@ class MujocoBridge(Node):
     def cmd_vel_callback(self, msg):
         with self._cmd_vel_lock:
             self._cmd_vel = msg
+
+    def reset_callback(self, msg):
+        self._reset_env.store(int(msg.data))
 
     def mj_imu_callback(self):
         with self._mj_imu_lock:
@@ -239,7 +252,7 @@ class MujocoBridge(Node):
             else:
                 # Single environment SAC model
                 checkpoint = torch.load(
-                    f"{self._agent_path}/models/sac_OrpheusLocomotionv0_246_2025-11-18_17_20_34.pt",
+                    f"{self._agent_path}/models/model.pt",
                     weights_only=False,
                 )
                 actor = MLPActorCritic(
@@ -273,6 +286,10 @@ class MujocoBridge(Node):
             self.set_target_observation(obs)
 
             self.set_imu_data(env)
+
+            if self._reset_env.load():
+                obs, _ = env.reset()
+                self.set_target_observation(obs)
 
             # position_q = env.unwrapped.data.qpos.flat.copy()[:-4]
             # position_x = np.concatenate(
