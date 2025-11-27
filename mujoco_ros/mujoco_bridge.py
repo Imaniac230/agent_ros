@@ -14,8 +14,9 @@ from sensor_msgs.msg import Imu
 
 from omegaconf import OmegaConf
 
-from ddiffpg.models.diffusion_mlp import DiffusionPolicy
 from ddiffpg.utils.torch_util import add_embedding, RunningMeanStd
+from ddiffpg.utils.common import load_class_from_path
+from ddiffpg.models import model_name_to_path
 
 import diffusion_controller
 from diffusion_controller.utils.model_util import load_model
@@ -33,9 +34,9 @@ class MujocoBridge(Node):
         self._agent_path = (
             self.get_parameter("agent_path").get_parameter_value().string_value
         )
-        self.declare_parameter("diffusion_agent", True)
-        self._diffusion_agent = (
-            self.get_parameter("diffusion_agent").get_parameter_value().bool_value
+        self.declare_parameter("multi_env", True)
+        self._multi_env = (
+            self.get_parameter("multi_env").get_parameter_value().bool_value
         )
         self.declare_parameter("observation_history", 1)
         self._observation_history = (
@@ -172,10 +173,11 @@ class MujocoBridge(Node):
                     "Observation normalization enabled but weights were not loaded."
                 )
         else:
-            obs = add_embedding(
-                torch.tensor(obs, device=cfg.device, dtype=torch.float32).unsqueeze(0),
-                torch.zeros(cfg.algo.embedding_dim, device=cfg.device),
-            )
+            obs = torch.tensor(obs, device=cfg.device, dtype=torch.float32).unsqueeze(0)
+            if cfg.algo.name == "DDiffPG":
+                obs = add_embedding(
+                    obs, torch.zeros(cfg.algo.embedding_dim, device=cfg.device)
+                )
             action = actor(obs).detach()
         return action[0].cpu().numpy()
 
@@ -239,18 +241,28 @@ class MujocoBridge(Node):
         obs_rms = None
         cfg = None
         if self._agent_path != "":
-            if self._diffusion_agent:
-                # Multi environment DDiffPG model
+            if self._multi_env:
+                # Multi environment models (DDiffPG, SAC, )
                 cfg = OmegaConf.load(f"{self._agent_path}/.hydra/config.yaml")
                 cfg.artifact = f"{self._agent_path}/models/model.pth"
                 cfg.device = "cpu"
                 self.get_logger().info(f"Using torch device: {cfg.device}")
-                actor = DiffusionPolicy(
-                    observation_space.shape[0] + cfg.algo.embedding_dim,
-                    env.action_space.shape[0],
-                    cfg.diffusion.diffusion_iter,
-                    device=cfg.device,
-                ).to(cfg.device)
+                act_class = load_class_from_path(
+                    cfg.algo.act_class, model_name_to_path[cfg.algo.act_class]
+                )
+                if cfg.algo.name == "DDiffPG":
+                    actor = act_class(
+                        observation_space.shape[0] + cfg.algo.embedding_dim,
+                        env.action_space.shape[0],
+                        cfg.diffusion.diffusion_iter,
+                        device=cfg.device,
+                    ).to(cfg.device)
+                else:
+                    actor = act_class(
+                        observation_space.shape,
+                        env.action_space.shape[0],
+                        device=cfg.device,
+                    ).to(cfg.device)
                 load_model(actor, "actor", cfg)
                 obs_rms = RunningMeanStd(
                     shape=observation_space.shape, device=cfg.device
@@ -268,6 +280,7 @@ class MujocoBridge(Node):
                     env.action_space,
                     gpt_config=GPTConfig(block_size=self._observation_history),
                 )
+                actor = torch.compile(actor)
                 actor.load_state_dict(checkpoint["ac"])
                 actor.eval()
                 cfg = "notnone"
@@ -276,7 +289,7 @@ class MujocoBridge(Node):
         while bool(self._mujoco_running.load()):
             if np.any(obs["desired_goal"]) and actor is not None and cfg is not None:
                 start = time.time_ns()
-                if self._diffusion_agent:
+                if self._multi_env:
                     action = self.agent_action(cfg, obs["observation"], actor, obs_rms)
                 else:
                     action = actor.act(
@@ -291,6 +304,7 @@ class MujocoBridge(Node):
                 )
             else:
                 action = self.kinematic_action()
+                action /= 0.655
 
             # print(f"{[f'{a:.6f}' for a in env.data.qacc.flat.copy()[-4:]]}")
             obs, _, _, _, _ = env.step(action)
