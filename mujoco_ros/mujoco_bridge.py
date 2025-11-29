@@ -17,13 +17,14 @@ from omegaconf import OmegaConf
 from ddiffpg.utils.torch_util import add_embedding, RunningMeanStd
 from ddiffpg.utils.common import load_class_from_path
 from ddiffpg.models import model_name_to_path
+from ddiffpg.models.gpt2 import GPTConfig
 
 import diffusion_controller
 from diffusion_controller.utils.model_util import load_model
 from diffusion_controller.utils.common import ObservationTracker
 
 from spinningup_rl.sac import MLPActorCritic, ReplayBuffer
-from spinningup_rl.gpt2 import GPTConfig
+from spinningup_rl.gpt2 import GPTConfig as SUGPTConfig
 
 
 class MujocoBridge(Node):
@@ -157,7 +158,7 @@ class MujocoBridge(Node):
             rr = self._rear_right_speed
         return np.array([fl, fr, rl, rr]) / self._speed_limit
 
-    def agent_action(self, cfg, obs, actor, obs_rms) -> np.ndarray:
+    def agent_action(self, cfg, obs, obs_hist, actor, obs_rms) -> np.ndarray:
         if cfg.algo.obs_norm:
             if obs_rms is not None:
                 obs = obs_rms(
@@ -167,18 +168,28 @@ class MujocoBridge(Node):
                         dtype=torch.float32,
                     ).unsqueeze(0)
                 )
-                action = actor(obs)
+                obs_hist = (
+                    torch.tensor(obs_hist, device=cfg.device, dtype=torch.float32)
+                    if cfg.use_obs_history
+                    else None
+                )
+                action = actor(obs, obs_hist)
             else:
                 self.get_logger().warning(
                     "Observation normalization enabled but weights were not loaded."
                 )
         else:
             obs = torch.tensor(obs, device=cfg.device, dtype=torch.float32).unsqueeze(0)
+            obs_hist = (
+                torch.tensor(obs_hist, device=cfg.device, dtype=torch.float32)
+                if cfg.use_obs_history
+                else None
+            )
             if cfg.algo.name == "DDiffPG":
                 obs = add_embedding(
                     obs, torch.zeros(cfg.algo.embedding_dim, device=cfg.device)
                 )
-            action = actor(obs).detach()
+            action = actor(obs, obs_hist).detach()
         return action[0].cpu().numpy()
 
     def set_target_observation(self, obs):
@@ -232,14 +243,13 @@ class MujocoBridge(Node):
         )
         self._speed_limit = env.unwrapped._velocity_limit
         observation_space = env.observation_space["observation"]
-        obs_tracker = ObservationTracker(observation_space, self._observation_history)
         obs, _ = env.reset()
-        obs_hist = obs_tracker.reset(obs["observation"])
         self.set_target_observation(obs)
 
         actor = None
         obs_rms = None
         cfg = None
+        obs_tracker = None
         if self._agent_path != "":
             if self._multi_env:
                 # Multi environment models (DDiffPG, SAC, )
@@ -247,6 +257,10 @@ class MujocoBridge(Node):
                 cfg.artifact = f"{self._agent_path}/models/model.pth"
                 cfg.device = "cpu"
                 self.get_logger().info(f"Using torch device: {cfg.device}")
+                obs_tracker = ObservationTracker(
+                    observation_space, cfg.observation_history
+                )
+                obs_hist = obs_tracker.reset(obs["observation"])
                 act_class = load_class_from_path(
                     cfg.algo.act_class, model_name_to_path[cfg.algo.act_class]
                 )
@@ -259,18 +273,34 @@ class MujocoBridge(Node):
                     ).to(cfg.device)
                 else:
                     actor = act_class(
-                        observation_space.shape,
+                        observation_space.shape[0],
                         env.action_space.shape[0],
+                        gpt_config=GPTConfig(
+                            block_size=cfg.observation_history,
+                            n_layer=cfg.algo.gpt.n_layer,
+                            n_head=cfg.algo.gpt.n_head,
+                            n_embd=cfg.algo.gpt.n_embd,
+                            dropout=cfg.algo.gpt.dropout,
+                            bias=cfg.algo.gpt.bias,
+                            weight_decay=cfg.algo.gpt.weight_decay,
+                            use_weight_decay=cfg.algo.gpt.use_weight_decay,
+                        )
+                        if cfg.use_obs_history
+                        else None,
                         device=cfg.device,
                     ).to(cfg.device)
                 load_model(actor, "actor", cfg)
                 obs_rms = RunningMeanStd(
-                    shape=observation_space.shape, device=cfg.device
+                    shape=observation_space.shape[0], device=cfg.device
                 )
                 if cfg.algo.obs_norm:
                     load_model(obs_rms, "obs_rms", cfg)
             else:
                 # Single environment SAC model
+                obs_tracker = ObservationTracker(
+                    observation_space, self._observation_history
+                )
+                obs_hist = obs_tracker.reset(obs["observation"])
                 checkpoint = torch.load(
                     f"{self._agent_path}/models/model.pt",
                     weights_only=False,
@@ -278,19 +308,20 @@ class MujocoBridge(Node):
                 actor = MLPActorCritic(
                     observation_space,
                     env.action_space,
-                    gpt_config=GPTConfig(block_size=self._observation_history),
+                    gpt_config=SUGPTConfig(block_size=self._observation_history),
                 )
                 actor = torch.compile(actor)
                 actor.load_state_dict(checkpoint["ac"])
                 actor.eval()
-                cfg = "notnone"
 
         inference_max: int = 0
         while bool(self._mujoco_running.load()):
-            if np.any(obs["desired_goal"]) and actor is not None and cfg is not None:
+            if np.any(obs["desired_goal"]) and actor is not None:
                 start = time.time_ns()
                 if self._multi_env:
-                    action = self.agent_action(cfg, obs["observation"], actor, obs_rms)
+                    action = self.agent_action(
+                        cfg, obs["observation"], obs_hist, actor, obs_rms
+                    )
                 else:
                     action = actor.act(
                         torch.tensor(obs["observation"], dtype=torch.float32),
@@ -308,14 +339,16 @@ class MujocoBridge(Node):
 
             # print(f"{[f'{a:.6f}' for a in env.data.qacc.flat.copy()[-4:]]}")
             obs, _, _, _, _ = env.step(action)
-            obs_hist = obs_tracker.update(obs["observation"])
+            if obs_tracker is not None:
+                obs_hist = obs_tracker.update(obs["observation"])
             self.set_target_observation(obs)
 
             self.set_imu_data(env)
 
             if self._reset_env.load():
                 obs, _ = env.reset()
-                obs_hist = obs_tracker.reset(obs["observation"])
+                if obs_tracker is not None:
+                    obs_hist = obs_tracker.reset(obs["observation"])
                 self.set_target_observation(obs)
 
             # position_q = env.unwrapped.data.qpos.flat.copy()[:-4]
