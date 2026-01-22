@@ -45,6 +45,8 @@ class MujocoBridge(Node):
             .get_parameter_value()
             .integer_value
         )
+        self.declare_parameter("device", "cpu")
+        self._device = self.get_parameter("device").get_parameter_value().string_value
 
         self._namespace = "/orpheusxr_1/"
 
@@ -234,7 +236,7 @@ class MujocoBridge(Node):
                 # Multi environment models (DDiffPG, SAC, TD3, DIPO, DiffusionQL, ConsistencyAC, DTDiffPG)
                 cfg = OmegaConf.load(f"{self._agent_path}/.hydra/config.yaml")
                 cfg.artifact = f"{self._agent_path}/models/model.pth"
-                cfg.device = "cpu"
+                cfg.device = self._device
                 self.get_logger().info(f"Using torch device: {cfg.device}")
                 obs_tracker = ObservationTracker(
                     observation_space, cfg.observation_history_len
