@@ -16,12 +16,11 @@ from sensor_msgs.msg import Imu
 from omegaconf import OmegaConf
 
 from ddiffpg.utils.torch_util import add_embedding
-from ddiffpg.utils.common import load_class_from_path
+from ddiffpg.utils.common import load_class_from_path, ObservationTracker
 from ddiffpg.algo import alg_name_to_path
 
 import diffusion_controller
 from diffusion_controller.utils.model_util import load_model
-from diffusion_controller.utils.common import ObservationTracker
 from diffusion_controller.wrappers.env_wrapper import EnvWrapper
 
 from spinningup_rl.sac import MLPActorCritic, ReplayBuffer
@@ -33,23 +32,31 @@ class MujocoBridge(Node):
         super().__init__("mujoco_bridge")
 
         self.declare_parameter("agent_path", "")
-        self._agent_path = (
+        self._agent_path: str = (
             self.get_parameter("agent_path").get_parameter_value().string_value
         )
         self.declare_parameter("multi_env", True)
-        self._multi_env = (
+        self._multi_env: bool = (
             self.get_parameter("multi_env").get_parameter_value().bool_value
         )
         self.declare_parameter("observation_history", 1)
-        self._observation_history = (
+        self._observation_history: int = (
             self.get_parameter("observation_history")
             .get_parameter_value()
             .integer_value
         )
         self.declare_parameter("device", "cpu")
-        self._device = self.get_parameter("device").get_parameter_value().string_value
+        self._device: str = (
+            self.get_parameter("device").get_parameter_value().string_value
+        )
+        self.declare_parameter("debug_wheel_controller", False)
+        self._debug_wheel_controller: bool = (
+            self.get_parameter("debug_wheel_controller")
+            .get_parameter_value()
+            .bool_value
+        )
 
-        self._namespace = "/orpheusxr_1/"
+        self._namespace: str = "/orpheusxr_1/"
 
         self._speed_limit: float = 1.0
         self._fl_lock = Lock()
@@ -68,6 +75,20 @@ class MujocoBridge(Node):
 
         self._mj_imu_lock = Lock()
         self._mj_imu = Imu()
+
+        self._controller_debug_lock = Lock()
+        self._mj_fl_vel = Float32()
+        self._mj_fr_vel = Float32()
+        self._mj_rl_vel = Float32()
+        self._mj_rr_vel = Float32()
+        self._target_fl_vel = Float32()
+        self._target_fr_vel = Float32()
+        self._target_rl_vel = Float32()
+        self._target_rr_vel = Float32()
+        self._fl_vel_diff = Float32()
+        self._fr_vel_diff = Float32()
+        self._rl_vel_diff = Float32()
+        self._rr_vel_diff = Float32()
 
         self.get_logger().info(
             "Initializing target wheel speed subscribers from analytical kinematics."
@@ -114,10 +135,52 @@ class MujocoBridge(Node):
         )
         self.mj_imu_timer = self.create_timer(0.0025, self.mj_imu_callback)
 
+        self.mj_fl_vel_publisher = self.create_publisher(
+            Float32, self._namespace + "mujoco/left_side/front_wheel_speed", 10
+        )
+        self.mj_fr_vel_publisher = self.create_publisher(
+            Float32, self._namespace + "mujoco/right_side/front_wheel_speed", 10
+        )
+        self.mj_rl_vel_publisher = self.create_publisher(
+            Float32, self._namespace + "mujoco/left_side/rear_wheel_speed", 10
+        )
+        self.mj_rr_vel_publisher = self.create_publisher(
+            Float32, self._namespace + "mujoco/right_side/rear_wheel_speed", 10
+        )
+        self.target_fl_vel_publisher = self.create_publisher(
+            Float32, self._namespace + "mujoco/left_side/front_wheel_target_speed", 10
+        )
+        self.target_fr_vel_publisher = self.create_publisher(
+            Float32, self._namespace + "mujoco/right_side/front_wheel_target_speed", 10
+        )
+        self.target_rl_vel_publisher = self.create_publisher(
+            Float32, self._namespace + "mujoco/left_side/rear_wheel_target_speed", 10
+        )
+        self.target_rr_vel_publisher = self.create_publisher(
+            Float32, self._namespace + "mujoco/right_side/rear_wheel_target_speed", 10
+        )
+        self.fl_vel_diff_publisher = self.create_publisher(
+            Float32, self._namespace + "mujoco/left_side/front_wheel_speed_diff", 10
+        )
+        self.fr_vel_diff_publisher = self.create_publisher(
+            Float32, self._namespace + "mujoco/right_side/front_wheel_speed_diff", 10
+        )
+        self.rl_vel_diff_publisher = self.create_publisher(
+            Float32, self._namespace + "mujoco/left_side/rear_wheel_speed_diff", 10
+        )
+        self.rr_vel_diff_publisher = self.create_publisher(
+            Float32, self._namespace + "mujoco/right_side/rear_wheel_speed_diff", 10
+        )
+        self.controller_debug_timer = self.create_timer(
+            0.1, self.controller_debug_callback
+        )
+
         self._mujoco_running: atomics.UINT = atomics.atomic(width=1, atype=atomics.UINT)
         self._mujoco_running.store(int(True))
         self._mujoco_thread = Thread(target=self.run_mujoco)
         self._mujoco_thread.start()
+
+        self._inference_max: int = 0
 
         # NOTE: Additional helpers for transformer policies, we are working only with
         # a single env here, so this is greatly simplified.
@@ -150,11 +213,28 @@ class MujocoBridge(Node):
             self._cmd_vel = msg
 
     def reset_callback(self, msg):
+        self._inference_max = 0
         self._reset_env.store(int(msg.data))
 
     def mj_imu_callback(self):
         with self._mj_imu_lock:
             self.mj_imu_publisher.publish(self._mj_imu)
+
+    def controller_debug_callback(self):
+        if self._debug_wheel_controller:
+            with self._controller_debug_lock:
+                self.mj_fl_vel_publisher.publish(self._mj_fl_vel)
+                self.mj_fr_vel_publisher.publish(self._mj_fr_vel)
+                self.mj_rl_vel_publisher.publish(self._mj_rl_vel)
+                self.mj_rr_vel_publisher.publish(self._mj_rr_vel)
+                self.target_fl_vel_publisher.publish(self._target_fl_vel)
+                self.target_fr_vel_publisher.publish(self._target_fr_vel)
+                self.target_rl_vel_publisher.publish(self._target_rl_vel)
+                self.target_rr_vel_publisher.publish(self._target_rr_vel)
+                self.fl_vel_diff_publisher.publish(self._fl_vel_diff)
+                self.fr_vel_diff_publisher.publish(self._fr_vel_diff)
+                self.rl_vel_diff_publisher.publish(self._rl_vel_diff)
+                self.rr_vel_diff_publisher.publish(self._rr_vel_diff)
 
     def is_multimodal_policy(self, cfg) -> bool:
         return cfg.algo.name in ["DDiffPG", "DTDiffPG"]
@@ -244,6 +324,28 @@ class MujocoBridge(Node):
             self._mj_imu.linear_acceleration.y = acceleration[1]
             self._mj_imu.linear_acceleration.z = acceleration[2]
 
+    def set_debug_vel_data(self, env, action):
+        if self._debug_wheel_controller:
+            actual = env.data.qvel.flat.copy()[-4:]
+            desired = action * self._speed_limit
+            diff = desired - actual
+            print(f"desired: {[f'{a:.6f}' for a in desired]}")
+            print(f"actual : {[f'{v:.6f}' for v in actual]}")
+            print(f"diff   : {[f'{d:.6f}' for d in diff]}")
+            with self._controller_debug_lock:
+                self._mj_fl_vel.data = actual[0]
+                self._mj_fr_vel.data = actual[1]
+                self._mj_rl_vel.data = actual[2]
+                self._mj_rr_vel.data = actual[3]
+                self._target_fl_vel.data = desired[0]
+                self._target_fr_vel.data = desired[1]
+                self._target_rl_vel.data = desired[2]
+                self._target_rr_vel.data = desired[3]
+                self._fl_vel_diff.data = diff[0]
+                self._fr_vel_diff.data = diff[1]
+                self._rl_vel_diff.data = diff[2]
+                self._rr_vel_diff.data = diff[3]
+
     def run_mujoco(self):
         def manual_goal_sampler(np_random=None):
             return (np.array([1.0, 0.0]), [True, False, False, False, False, True])
@@ -318,9 +420,8 @@ class MujocoBridge(Node):
                 actor.load_state_dict(checkpoint["ac"])
                 actor.eval()
 
-        inference_max: int = 0
         while bool(self._mujoco_running.load()):
-            if np.any(obs["desired_goal"]) and actor is not None:
+            if actor is not None:
                 start = time.time_ns()
                 if self._multi_env:
                     action = self.agent_action(cfg, obs["observation"], obs_hist, agent)
@@ -330,11 +431,13 @@ class MujocoBridge(Node):
                         torch.tensor(obs_hist, dtype=torch.float32),
                     )
                 inference_millis = int(round((time.time_ns() - start) * 1e-6))
-                if inference_millis > inference_max:
-                    inference_max = inference_millis
+                if inference_millis > self._inference_max:
+                    self._inference_max = inference_millis
                 print(
-                    f"inference time: {inference_millis} milliseconds (total max: {inference_max})"
+                    f"inference time: {inference_millis} milliseconds (total max: {self._inference_max})"
                 )
+                if not np.any(obs["desired_goal"]):
+                    action = np.zeros_like(action)
             else:
                 action = self.kinematic_action()
                 action /= 0.655
@@ -346,6 +449,8 @@ class MujocoBridge(Node):
             self.set_target_observation(obs)
 
             self.set_imu_data(env)
+
+            self.set_debug_vel_data(env, action)
 
             if self._reset_env.load():
                 obs, _ = env.reset()
