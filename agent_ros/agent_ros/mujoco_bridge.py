@@ -139,6 +139,12 @@ class MujocoBridge(Node):
         self._goal_diff_lock = Lock()
         self._goal_diff = Twist()
 
+        self._mj_wheels_lock = Lock()
+        self._mj_fl_acc = Float32()
+        self._mj_fr_acc = Float32()
+        self._mj_rl_acc = Float32()
+        self._mj_rr_acc = Float32()
+
         self.get_logger().info(
             "Initializing target wheel speed subscribers from analytical kinematics."
         )
@@ -240,6 +246,20 @@ class MujocoBridge(Node):
         self.goal_diff_publisher = self.create_publisher(Twist, "mujoco/goal_diff", 10)
         self.goal_diff_timer = self.create_timer(0.1, self.goal_diff_callback)
 
+        self.mj_fl_publisher = self.create_publisher(
+            Float32, "sensors/mujoco/wheel_acc_fl", 10
+        )
+        self.mj_fr_publisher = self.create_publisher(
+            Float32, "sensors/mujoco/wheel_acc_fr", 10
+        )
+        self.mj_rl_publisher = self.create_publisher(
+            Float32, "sensors/mujoco/wheel_acc_rl", 10
+        )
+        self.mj_rr_publisher = self.create_publisher(
+            Float32, "sensors/mujoco/wheel_acc_rr", 10
+        )
+        self.mj_wheels_timer = self.create_timer(0.25, self.mj_wheels_callback)
+
         self._mujoco_running: atomics.UINT = atomics.atomic(width=1, atype=atomics.UINT)
         self._mujoco_running.store(int(True))
         self._mujoco_thread = Thread(target=self.run_mujoco)
@@ -317,6 +337,13 @@ class MujocoBridge(Node):
 
     def is_transformer_policy(self, cfg) -> bool:
         return cfg.algo.name in ["DTDiffPG", "TDIPO"]
+
+    def mj_wheels_callback(self):
+        with self._mj_wheels_lock:
+            self.mj_fl_publisher.publish(self._mj_fl_acc)
+            self.mj_fr_publisher.publish(self._mj_fr_acc)
+            self.mj_rl_publisher.publish(self._mj_rl_acc)
+            self.mj_rr_publisher.publish(self._mj_rr_acc)
 
     def kinematic_action(self, env) -> np.ndarray:
         with self._fl_lock:
@@ -551,6 +578,7 @@ class MujocoBridge(Node):
                 agent.load_state_dict(checkpoint["ac"])
                 agent.eval()
 
+        diff_tracker = deque([], maxlen=1000)
         while bool(self._mujoco_running.load()):
             if agent is not None:
                 start = time.time_ns()
@@ -578,6 +606,14 @@ class MujocoBridge(Node):
             action = action_ema.update(action)
 
             # print(f"{[f'{a:.6f}' for a in env.data.qacc.flat.copy()[-4:]]}")
+            diff = np.abs(obs["desired_goal"] - obs["achieved_goal"])
+            diff_tracker.append(diff)
+            mean = np.mean(diff_tracker, axis=0)
+            std = np.std(diff_tracker, axis=0)
+            # print(f"{[f'{v:.6f}' for v in diff]}")
+            # print(
+            #     f"mean: {[f'{v:.6f}' for v in mean]}, std: {[f'{v:.6f}' for v in std]}, samples: {len(diff_tracker)}"
+            # )
             obs, _, _, _, _ = env.step(action)
             obs_hist = obs_tracker.update(obs["observation"])
             self.set_target_observation(obs, cfg)
@@ -596,6 +632,13 @@ class MujocoBridge(Node):
                 self.set_target_observation(obs, cfg)
                 if cfg is not None and self.is_transformer_policy(cfg):
                     self._target_horizon_len = 0
+
+            with self._mj_wheels_lock:
+                wheels = env.data.qacc.flat.copy()[-4:]
+                self._mj_fl_acc.data = wheels[0]
+                self._mj_fr_acc.data = wheels[1]
+                self._mj_rl_acc.data = wheels[2]
+                self._mj_rr_acc.data = wheels[3]
 
                 # if agent is not None
                 #     agent.env.env.call("set_target_goal")
