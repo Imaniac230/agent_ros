@@ -6,6 +6,7 @@ import torch
 import gymnasium as gym
 import numpy as np
 from threading import Thread, Lock
+from collections import deque
 from rclpy.node import Node
 
 from std_msgs.msg import Float32, Bool
@@ -118,6 +119,12 @@ class MujocoBridge(Node):
         self._mujoco_thread = Thread(target=self.run_mujoco)
         self._mujoco_thread.start()
 
+        # NOTE: Additional helpers for transformer policies, we are working only with
+        # a single env here, so this is greatly simplified.
+        # sequence of batched actions of shape (B, action_dim)
+        self._actions = deque([], maxlen=1)
+        self._target_horizon_len: int = 0
+
     def __del__(self):
         self._mujoco_running.store(int(False))
         self._mujoco_thread.join()
@@ -149,6 +156,12 @@ class MujocoBridge(Node):
         with self._mj_imu_lock:
             self.mj_imu_publisher.publish(self._mj_imu)
 
+    def is_multimodal_policy(self, cfg) -> bool:
+        return cfg.algo.name in ["DDiffPG", "DTDiffPG"]
+
+    def is_transformer_policy(self, cfg) -> bool:
+        return cfg.algo.name in ["DTDiffPG", "TDIPO"]
+
     def kinematic_action(self) -> np.ndarray:
         with self._fl_lock:
             fl = self._front_left_speed
@@ -167,11 +180,28 @@ class MujocoBridge(Node):
             if cfg.use_obs_history
             else None
         )
-        if cfg.algo.name == "DDiffPG" or cfg.algo.name == "DTDiffPG":
+        if self.is_multimodal_policy(cfg):
             obs = add_embedding(
                 obs, torch.zeros(cfg.algo.embedding_dim, device=cfg.device)
             )
-        action = agent.get_actions(obs, obs_hist, sample=False).detach()
+        if self.is_transformer_policy(cfg):
+            if self._target_horizon_len <= 0:
+                action = agent.get_actions(obs, obs_hist, sample=False).detach()
+                # generate actions according to prediction type (as in diffusion_policy)
+                if cfg.algo.predict_only_future_actions:
+                    # (B, T, action_dim) -> (T, B, action_dim)
+                    self._actions.extend(action.transpose(0, 1))
+                else:
+                    start = cfg.observation_history_len - 1
+                    end = start + cfg.algo.target_horizon_len
+                    # (B, T, action_dim) -> (T, B, action_dim)
+                    self._actions.extend(action[:, start:end].transpose(0, 1))
+                self._target_horizon_len = cfg.algo.target_horizon_len
+            assert len(self._actions) != 0
+            action = self._actions.popleft()
+            self._target_horizon_len -= 1
+        else:
+            action = agent.get_actions(obs, obs_hist, sample=False).detach()
         return action[0].cpu().numpy()
 
     def set_target_observation(self, obs):
@@ -267,6 +297,8 @@ class MujocoBridge(Node):
                 if cfg.algo.obs_norm:
                     load_model(agent.obs_rms, "obs_rms", cfg)
                 actor = agent.actor
+                if self.is_transformer_policy(cfg):
+                    self._actions = deque([], maxlen=cfg.algo.target_horizon_len)
             else:
                 # Single environment SAC model
                 obs_tracker = ObservationTracker(
@@ -320,6 +352,8 @@ class MujocoBridge(Node):
                 if obs_tracker is not None:
                     obs_hist = obs_tracker.reset(obs["observation"])
                 self.set_target_observation(obs)
+                if cfg is not None and self.is_transformer_policy(cfg):
+                    self._target_horizon_len = 0
 
             # position_q = env.unwrapped.data.qpos.flat.copy()[:-4]
             # position_x = np.concatenate(
