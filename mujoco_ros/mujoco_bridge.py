@@ -35,6 +35,10 @@ class MujocoBridge(Node):
         self._agent_path: str = (
             self.get_parameter("agent_path").get_parameter_value().string_value
         )
+        self.declare_parameter("model_name", "model")
+        self._model_name: str = (
+            self.get_parameter("model_name").get_parameter_value().string_value
+        )
         self.declare_parameter("multi_env", True)
         self._multi_env: bool = (
             self.get_parameter("multi_env").get_parameter_value().bool_value
@@ -347,7 +351,9 @@ class MujocoBridge(Node):
                 self._rr_vel_diff.data = diff[3]
 
     def run_mujoco(self):
-        def manual_goal_sampler(np_random=None):
+        def manual_goal_sampler(
+            np_random=None, max_linear: float = 1.0, max_angular: float = 2.0
+        ):
             return (np.array([1.0, 0.0]), [True, False, False, False, False, True])
 
         env = gym.make(
@@ -367,7 +373,7 @@ class MujocoBridge(Node):
             if self._multi_env:
                 # Multi environment models (DDiffPG, SAC, TD3, DIPO, DiffusionQL, ConsistencyAC, DTDiffPG)
                 cfg = OmegaConf.load(f"{self._agent_path}/.hydra/config.yaml")
-                cfg.artifact = f"{self._agent_path}/models/model.pth"
+                cfg.artifact = f"{self._agent_path}/models/{self._model_name}.pth"
                 cfg.device = self._device
                 self.get_logger().info(f"Using torch device: {cfg.device}")
                 obs_tracker = ObservationTracker(
@@ -408,7 +414,7 @@ class MujocoBridge(Node):
                 )
                 obs_hist = obs_tracker.reset(obs["observation"])
                 checkpoint = torch.load(
-                    f"{self._agent_path}/models/model.pt",
+                    f"{self._agent_path}/models/{self._model_name}.pt",
                     weights_only=False,
                 )
                 actor = MLPActorCritic(
