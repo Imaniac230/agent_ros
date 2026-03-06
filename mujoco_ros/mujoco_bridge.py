@@ -94,6 +94,9 @@ class MujocoBridge(Node):
         self._rl_vel_diff = Float32()
         self._rr_vel_diff = Float32()
 
+        self._goal_diff_lock = Lock()
+        self._goal_diff = Twist()
+
         self.get_logger().info(
             "Initializing target wheel speed subscribers from analytical kinematics."
         )
@@ -179,6 +182,11 @@ class MujocoBridge(Node):
             0.1, self.controller_debug_callback
         )
 
+        self.goal_diff_publisher = self.create_publisher(
+            Twist, self._namespace + "mujoco/goal_diff", 10
+        )
+        self.goal_diff_timer = self.create_timer(0.1, self.goal_diff_callback)
+
         self._mujoco_running: atomics.UINT = atomics.atomic(width=1, atype=atomics.UINT)
         self._mujoco_running.store(int(True))
         self._mujoco_thread = Thread(target=self.run_mujoco)
@@ -239,6 +247,10 @@ class MujocoBridge(Node):
                 self.fr_vel_diff_publisher.publish(self._fr_vel_diff)
                 self.rl_vel_diff_publisher.publish(self._rl_vel_diff)
                 self.rr_vel_diff_publisher.publish(self._rr_vel_diff)
+
+    def goal_diff_callback(self):
+        with self._goal_diff_lock:
+            self.goal_diff_publisher.publish(self._goal_diff)
 
     def is_multimodal_policy(self, cfg) -> bool:
         return cfg.algo.name in ["DDiffPG", "DTDiffPG"]
@@ -350,6 +362,11 @@ class MujocoBridge(Node):
                 self._rl_vel_diff.data = diff[2]
                 self._rr_vel_diff.data = diff[3]
 
+    def set_goal_diff_data(self, diff):
+        with self._goal_diff_lock:
+            self._goal_diff.linear.x = diff[0]
+            self._goal_diff.angular.z = diff[1]
+
     def run_mujoco(self):
         def manual_goal_sampler(
             np_random=None, max_linear: float = 1.0, max_angular: float = 2.0
@@ -457,6 +474,8 @@ class MujocoBridge(Node):
             self.set_imu_data(env)
 
             self.set_debug_vel_data(env, action)
+
+            self.set_goal_diff_data(obs["desired_goal"] - obs["achieved_goal"])
 
             if self._reset_env.load():
                 obs, _ = env.reset()
