@@ -134,6 +134,14 @@ class HardwareBridge(Node):
 
     def imu_callback(self, msg):
         self._imu = msg
+        # NOTE: Make sure the input quaternion data is always valid.
+        if (
+            not self._imu.orientation.w
+            and not self._imu.orientation.x
+            and not self._imu.orientation.y
+            and not self._imu.orientation.z
+        ):
+            self._imu.orientation.w = 1.0
         self._imu_initialized = True
 
     def cmd_vel_callback(self, msg):
