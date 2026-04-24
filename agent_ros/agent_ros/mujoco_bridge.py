@@ -368,6 +368,8 @@ class MujocoBridge(Node):
             self._goal_diff.angular.z = diff[1]
 
     def run_mujoco(self):
+        torch.set_float32_matmul_precision("high")
+
         def manual_goal_sampler(
             np_random=None, max_linear: float = 1.0, max_angular: float = 2.0
         ):

@@ -1,0 +1,369 @@
+import time
+import rclpy
+import torch
+import gymnasium as gym
+import numpy as np
+from collections import deque
+from typing import Dict, Tuple
+from scipy.spatial.transform import Rotation as R
+
+from rclpy.node import Node
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+
+from std_msgs.msg import Bool
+from geometry_msgs.msg import Twist
+from sensor_msgs.msg import Imu, JointState
+from nav_msgs.msg import Odometry
+
+from agent_ros_interfaces.msg import Action
+
+from omegaconf import OmegaConf
+
+from ddiffpg.utils.torch_util import add_embedding
+from ddiffpg.utils.common import load_class_from_path, ObservationTracker
+from ddiffpg.algo import alg_name_to_path
+
+import diffusion_controller
+from diffusion_controller.utils.model_util import load_model
+from diffusion_controller.wrappers.env_wrapper import EnvWrapper
+
+
+class HardwareBridge(Node):
+    def __init__(self):
+        super().__init__("hardware_bridge")
+
+        self.declare_parameter("agent_path", "")
+        self._agent_path: str = (
+            self.get_parameter("agent_path").get_parameter_value().string_value
+        )
+        self.declare_parameter("model_name", "model")
+        self._model_name: str = (
+            self.get_parameter("model_name").get_parameter_value().string_value
+        )
+        self.declare_parameter("device", "cpu")
+        self._device: str = (
+            self.get_parameter("device").get_parameter_value().string_value
+        )
+
+        # TODO(multithreadding): do we need to explicitly mutex data shared between groups or is this guaranteed implicitly?
+        data_cb_group = MutuallyExclusiveCallbackGroup()
+        inference_cb_group = MutuallyExclusiveCallbackGroup()
+
+        self.get_logger().info("Initializing observation subscribers.")
+        self.joint_state_subscription = self.create_subscription(
+            JointState,
+            "joint_states",
+            self.joint_states_callback,
+            10,
+            callback_group=data_cb_group,
+        )
+        self.imu_subscription = self.create_subscription(
+            Imu, "imu", self.imu_callback, 10, callback_group=data_cb_group
+        )
+        self.cmd_vel_subscription = self.create_subscription(
+            Twist, "cmd_vel", self.cmd_vel_callback, 10, callback_group=data_cb_group
+        )
+        self.odometry_subscription = self.create_subscription(
+            Odometry,
+            "odometry",
+            self.odometry_callback,
+            10,
+            callback_group=data_cb_group,
+        )
+
+        self.get_logger().info("Initializing miscellaneous subscribers.")
+        self.reset_subscription = self.create_subscription(
+            Bool, "reset", self.reset_callback, 10, callback_group=data_cb_group
+        )
+        self.reset_subscription = self.create_subscription(
+            Bool, "enable", self.enable_callback, 10, callback_group=data_cb_group
+        )
+
+        self.get_logger().info("Initializing action publisher.")
+        self.action_publisher = self.create_publisher(Action, "action", 10)
+
+        self.get_logger().info("Initializing inference timer.")
+        self.inference_timer = self.create_timer(
+            0.05, self.inference_callback, callback_group=inference_cb_group
+        )
+
+        self._joint_states = JointState()
+        self._imu = Imu()
+        self._cmd_vel = Twist()
+        self._odometry = Odometry()
+        self._enable = Bool()
+
+        self._last_action = np.zeros(4)
+
+        self._inference_max: int = 0
+
+        self._initialized: bool = False
+        self._joint_states_initialized: bool = False
+        self._imu_initialized: bool = False
+        self._cmd_vel_initialized: bool = False
+        self._odometry_initialized: bool = False
+        self._last_received_enable = time.time_ns()
+        self._enable_timeout_ns: int = int(1e9)
+
+        self.load_agent()
+
+    @property
+    def initialized(self) -> bool:
+        if not self._initialized:
+            self._initialized = (
+                self._joint_states_initialized
+                and self._imu_initialized
+                and self._cmd_vel_initialized
+                and self._odometry_initialized
+            )
+            if self._initialized:
+                obs, _ = self.get_obs()
+                self.obs_tracker.reset(obs["observation"])
+        return self._initialized
+
+    @property
+    def enable(self) -> bool:
+        if (time.time_ns() - self._last_received_enable) >= self._enable_timeout_ns:
+            return False
+        return self._enable.data
+
+    def joint_states_callback(self, msg):
+        self._joint_states = msg
+        self._joint_states_initialized = True
+
+    def imu_callback(self, msg):
+        self._imu = msg
+        self._imu_initialized = True
+
+    def cmd_vel_callback(self, msg):
+        self._cmd_vel = msg
+        self._cmd_vel_initialized = True
+
+    def odometry_callback(self, msg):
+        self._odometry = msg
+        self._odometry_initialized = True
+
+    def reset_callback(self, _msg):
+        self._inference_max = 0
+        if self.initialized:
+            obs, _ = self.get_obs()
+            self.obs_tracker.reset(obs["observation"])
+        if self.is_transformer_policy():
+            self._target_horizon_len = 0
+
+    def enable_callback(self, msg):
+        self._enable = msg
+        self._last_received_enable = time.time_ns()
+
+    def inference_callback(self):
+        if not self.initialized:
+            self.get_logger().warn(
+                f"Some observation data has not yet been received: {self._joint_states_initialized=}, {self._imu_initialized=}, {self._cmd_vel_initialized=}, {self._odometry_initialized=}.",
+                throttle_duration_sec=1.0,
+            )
+            return
+
+        obs, obs_hist = self.get_obs()
+
+        if self.enable and np.any(obs["desired_goal"]):
+            start = time.time_ns()
+            action = self.agent_action(obs["observation"], obs_hist)
+            inference_millis = int(round((time.time_ns() - start) * 1e-6))
+            if inference_millis > self._inference_max:
+                self._inference_max = inference_millis
+            self.get_logger().info(
+                f"inference time: {inference_millis} milliseconds (total max: {self._inference_max})"
+            )
+        else:
+            action = np.zeros_like(self._last_action)
+
+        self._last_action = action
+
+        action_msg = Action()
+        action_msg.header.stamp = self.get_clock().now().to_msg()
+        action_msg.name.append("front_left")
+        action_msg.name.append("front_right")
+        action_msg.name.append("rear_left")
+        action_msg.name.append("rear_right")
+        action_msg.value.append(action[0])
+        action_msg.value.append(action[1])
+        action_msg.value.append(action[2])
+        action_msg.value.append(action[3])
+        self.action_publisher.publish(action_msg)
+
+    def get_obs(self) -> Tuple[Dict[str, np.ndarray], np.ndarray]:
+        obs = dict()
+        roll, pitch, _ = (
+            R.from_quat(
+                [
+                    self._imu.orientation.w,
+                    self._imu.orientation.x,
+                    self._imu.orientation.y,
+                    self._imu.orientation.z,
+                ],
+                scalar_first=True,
+            )
+            .as_euler("xyz", degrees=False)
+            .tolist()
+        )
+        obs["observation"] = np.array(
+            [
+                roll,
+                pitch,
+                self._imu.angular_velocity.x,
+                self._imu.angular_velocity.y,
+                self._imu.angular_velocity.z,
+                self._joint_states.velocity[
+                    self._joint_states.name.index("orpheusxr_1_front_left_wheel_joint")
+                ],
+                self._joint_states.velocity[
+                    self._joint_states.name.index("orpheusxr_1_front_right_wheel_joint")
+                ],
+                self._joint_states.velocity[
+                    self._joint_states.name.index("orpheusxr_1_back_left_wheel_joint")
+                ],
+                self._joint_states.velocity[
+                    self._joint_states.name.index("orpheusxr_1_back_right_wheel_joint")
+                ],
+                # FIXME(effort): start publishing the effort data
+                # self._joint_states.effort[
+                #     self._joint_states.name.index("orpheusxr_1_front_left_wheel_joint")
+                # ],
+                # self._joint_states.effort[
+                #     self._joint_states.name.index("orpheusxr_1_front_right_wheel_joint")
+                # ],
+                # self._joint_states.effort[
+                #     self._joint_states.name.index("orpheusxr_1_back_left_wheel_joint")
+                # ],
+                # self._joint_states.effort[
+                #     self._joint_states.name.index("orpheusxr_1_back_right_wheel_joint")
+                # ],
+                0,
+                0,
+                0,
+                0,
+                self._imu.linear_acceleration.x,
+                self._imu.linear_acceleration.y,
+                self._imu.linear_acceleration.z,
+                self._last_action[0],
+                self._last_action[1],
+                self._last_action[2],
+                self._last_action[3],
+                0,
+                0,
+            ]
+        )
+        obs["desired_goal"] = np.array(
+            [
+                self._cmd_vel.linear.x,
+                self._cmd_vel.angular.z,
+            ]
+        )
+        obs["achieved_goal"] = np.array(
+            [
+                self._odometry.twist.twist.linear.x,
+                self._odometry.twist.twist.angular.z,
+            ]
+        )
+        obs["observation"][-2:] = obs["desired_goal"] - obs["achieved_goal"]
+        return obs, self.obs_tracker.update(obs["observation"])
+
+    def is_multimodal_policy(self) -> bool:
+        return self.cfg.algo.name in ["DDiffPG", "DTDiffPG"]
+
+    def is_transformer_policy(self) -> bool:
+        return self.cfg.algo.name in ["DTDiffPG", "TDIPO"]
+
+    def agent_action(self, obs, obs_hist) -> np.ndarray:
+        obs = torch.tensor(obs, device=self.cfg.device, dtype=torch.float32).unsqueeze(
+            0
+        )
+        obs_hist = (
+            torch.tensor(obs_hist, device=self.cfg.device, dtype=torch.float32)
+            if self.cfg.use_obs_history
+            else None
+        )
+        if self.is_multimodal_policy():
+            obs = add_embedding(
+                obs, torch.zeros(self.cfg.algo.embedding_dim, device=self.cfg.device)
+            )
+        if self.is_transformer_policy():
+            if self._target_horizon_len <= 0:
+                action = self.agent.get_actions(obs, obs_hist, sample=False).detach()
+                # generate actions according to prediction type (as in diffusion_policy)
+                if self.cfg.algo.predict_only_future_actions:
+                    # (B, T, action_dim) -> (T, B, action_dim)
+                    self._actions.extend(action.transpose(0, 1))
+                else:
+                    start = self.cfg.observation_history_len - 1
+                    end = start + self.cfg.algo.target_horizon_len
+                    # (B, T, action_dim) -> (T, B, action_dim)
+                    self._actions.extend(action[:, start:end].transpose(0, 1))
+                self._target_horizon_len = self.cfg.algo.target_horizon_len
+            assert len(self._actions) != 0
+            action = self._actions.popleft()
+            self._target_horizon_len -= 1
+        else:
+            action = self.agent.get_actions(obs, obs_hist, sample=False).detach()
+        return action[0].cpu().numpy()
+
+    def load_agent(self) -> None:
+        torch.set_float32_matmul_precision("high")
+
+        cfg = OmegaConf.load(f"{self._agent_path}/.hydra/config.yaml")
+        cfg.artifact = f"{self._agent_path}/models/{self._model_name}.pth"
+        cfg.device = self._device
+        cfg.num_envs = 1
+        cfg.eval_num_envs = 1
+        self.cfg = cfg
+        self.get_logger().info(f"Using torch device: {cfg.device}")
+
+        # TODO(simulation): we should decouple the actual hardware deployment from simulation dependencies
+        self.obs_tracker = ObservationTracker(
+            gym.make("OrpheusLocomotion-v0").observation_space["observation"],
+            cfg.observation_history_len,
+        )
+
+        algo_name = cfg.algo.name
+        if "Agent" not in algo_name:
+            algo_name = "Agent" + algo_name
+        self.get_logger().info(f"Creating '{algo_name}' agent.")
+        agent_class = load_class_from_path(algo_name, alg_name_to_path[algo_name])
+        self.agent = agent_class(
+            env=EnvWrapper(
+                gym.make_vec(
+                    cfg.env.name,
+                    num_envs=cfg.num_envs,
+                    render_mode="rgb_array",
+                ),
+                observation_history_len=cfg.observation_history_len,
+                use_observation_history=cfg.use_obs_history,
+                eval_mode=True,
+                device=cfg.device,
+            ),
+            cfg=cfg,
+        )
+        load_model(self.agent.actor, "actor", cfg)
+        if cfg.algo.obs_norm:
+            load_model(self.agent.obs_rms, "obs_rms", cfg)
+
+        # NOTE: Additional helpers for transformer policies, we are working only with
+        # a single env here, so this is greatly simplified.
+        # sequence of batched actions of shape (B, action_dim)
+        self._actions = deque([], maxlen=cfg.algo.target_horizon_len)
+        self._target_horizon_len: int = 0
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    hardware_bridge = HardwareBridge()
+    executor = MultiThreadedExecutor()
+    executor.add_node(hardware_bridge)
+    executor.spin()
+    hardware_bridge.destroy_node()
+    rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
