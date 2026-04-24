@@ -54,8 +54,9 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
                 "odometry",
                 ["/"] + indexed_robot_name + ["/localization/ekf/odometry/local"],
             ),
-            ("enable", "enable_agent"),
             ("reset", "drive/reset"),
+            ("enable", "agent/enable"),
+            ("action", "agent/action"),
         ],
     )
 
