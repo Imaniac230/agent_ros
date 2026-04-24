@@ -349,9 +349,12 @@ class HardwareBridge(Node):
             load_model(self.agent.obs_rms, "obs_rms", cfg)
 
         # NOTE: Additional helpers for transformer policies, we are working only with
-        # a single env here, so this is greatly simplified.
+        # a single env syntax here, so this is greatly simplified.
         # sequence of batched actions of shape (B, action_dim)
-        self._actions = deque([], maxlen=cfg.algo.target_horizon_len)
+        self._actions = deque(
+            [],
+            maxlen=cfg.algo.target_horizon_len if self.is_transformer_policy() else 1,
+        )
         self._target_horizon_len: int = 0
 
 
