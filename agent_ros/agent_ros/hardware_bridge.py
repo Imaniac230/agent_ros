@@ -106,7 +106,9 @@ class HardwareBridge(Node):
         self._last_received_enable = time.time_ns()
         self._enable_timeout_ns: int = int(1e9)
 
+        self.get_logger().info("Initializing agent.")
         self.load_agent()
+        self.get_logger().info("Agent initialized.")
 
     @property
     def initialized(self) -> bool:
@@ -278,37 +280,40 @@ class HardwareBridge(Node):
         return obs, self.obs_tracker.update(obs["observation"])
 
     def is_multimodal_policy(self) -> bool:
-        return self.cfg.algo.name in ["DDiffPG", "DTDiffPG"]
+        return self.agent.cfg.algo.name in ["DDiffPG", "DTDiffPG"]
 
     def is_transformer_policy(self) -> bool:
-        return self.cfg.algo.name in ["DTDiffPG", "TDIPO"]
+        return self.agent.cfg.algo.name in ["DTDiffPG", "TDIPO"]
 
     def agent_action(self, obs, obs_hist) -> np.ndarray:
-        obs = torch.tensor(obs, device=self.cfg.device, dtype=torch.float32).unsqueeze(
-            0
-        )
+        obs = torch.tensor(
+            obs, device=self.agent.cfg.device, dtype=torch.float32
+        ).unsqueeze(0)
         obs_hist = (
-            torch.tensor(obs_hist, device=self.cfg.device, dtype=torch.float32)
-            if self.cfg.use_obs_history
+            torch.tensor(obs_hist, device=self.agent.cfg.device, dtype=torch.float32)
+            if self.agent.cfg.use_obs_history
             else None
         )
         if self.is_multimodal_policy():
             obs = add_embedding(
-                obs, torch.zeros(self.cfg.algo.embedding_dim, device=self.cfg.device)
+                obs,
+                torch.zeros(
+                    self.agent.cfg.algo.embedding_dim, device=self.agent.cfg.device
+                ),
             )
         if self.is_transformer_policy():
             if self._target_horizon_len <= 0:
                 action = self.agent.get_actions(obs, obs_hist, sample=False).detach()
                 # generate actions according to prediction type (as in diffusion_policy)
-                if self.cfg.algo.predict_only_future_actions:
+                if self.agent.cfg.algo.predict_only_future_actions:
                     # (B, T, action_dim) -> (T, B, action_dim)
                     self._actions.extend(action.transpose(0, 1))
                 else:
-                    start = self.cfg.observation_history_len - 1
-                    end = start + self.cfg.algo.target_horizon_len
+                    start = self.agent.cfg.observation_history_len - 1
+                    end = start + self.agent.cfg.algo.target_horizon_len
                     # (B, T, action_dim) -> (T, B, action_dim)
                     self._actions.extend(action[:, start:end].transpose(0, 1))
-                self._target_horizon_len = self.cfg.algo.target_horizon_len
+                self._target_horizon_len = self.agent.cfg.algo.target_horizon_len
             assert len(self._actions) != 0
             action = self._actions.popleft()
             self._target_horizon_len -= 1
@@ -324,7 +329,6 @@ class HardwareBridge(Node):
         cfg.device = self._device
         cfg.num_envs = 1
         cfg.eval_num_envs = 1
-        self.cfg = cfg
         self.get_logger().info(f"Using torch device: {cfg.device}")
 
         # TODO(simulation): we should decouple the actual hardware deployment from simulation dependencies
@@ -364,6 +368,12 @@ class HardwareBridge(Node):
             maxlen=cfg.algo.target_horizon_len if self.is_transformer_policy() else 1,
         )
         self._target_horizon_len: int = 0
+
+        self.get_logger().info("Inference warm-up - loading agent into memory.")
+        self.agent_action(
+            np.zeros(self.agent.obs_dim),
+            np.expand_dims(np.zeros(self.agent.obs_hist_dim), axis=0),
+        )
 
 
 def main(args=None):
