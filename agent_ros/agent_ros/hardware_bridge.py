@@ -151,8 +151,10 @@ class HardwareBridge(Node):
                 and self._odometry_initialized
             )
             if self._initialized:
-                obs, _ = self.get_obs()
-                self.obs_tracker.reset(obs["observation"])
+                obs, _, obs_valid = self.get_obs()
+                self.obs_tracker.reset(
+                    obs["observation"] if obs_valid else np.zeros(self.agent.obs_dim)
+                )
         return self._initialized
 
     @property
@@ -185,13 +187,16 @@ class HardwareBridge(Node):
         self._odometry = msg
         self._odometry_initialized = True
 
-    def reset_callback(self, _msg):
-        self._inference_max = 0
-        if self.initialized:
-            obs, _ = self.get_obs()
-            self.obs_tracker.reset(obs["observation"])
-        if self.is_transformer_policy():
-            self._target_horizon_len = 0
+    def reset_callback(self, msg):
+        if msg.data:
+            self._inference_max = 0
+            if self.initialized:
+                obs, _, obs_valid = self.get_obs()
+                self.obs_tracker.reset(
+                    obs["observation"] if obs_valid else np.zeros(self.agent.obs_dim)
+                )
+            if self.is_transformer_policy():
+                self._target_horizon_len = 0
 
     def enable_callback(self, msg):
         self._enable = msg
@@ -205,7 +210,9 @@ class HardwareBridge(Node):
             )
             return
 
-        obs, obs_hist = self.get_obs()
+        obs, obs_hist, obs_valid = self.get_obs()
+        if not obs_valid:
+            return
 
         if self.enable and np.any(obs["desired_goal"]):
             start = time.time_ns()
@@ -241,7 +248,13 @@ class HardwareBridge(Node):
                 speed_msg.data = float(action[idx])
                 self.wheel_publishers[name].publish(speed_msg)
 
-    def get_obs(self) -> Tuple[Dict[str, np.ndarray], np.ndarray]:
+    def get_obs(self) -> Tuple[Dict[str, np.ndarray], np.ndarray, bool]:
+        if any(n not in self._joint_states.name for n in self._wheel_names):
+            self.get_logger().warn(
+                "Could not acquire valid observation data.", throttle_duration_sec=1.0
+            )
+            return dict(), np.array(0), False
+
         obs = dict()
         roll, pitch, _ = (
             R.from_quat(
@@ -315,7 +328,7 @@ class HardwareBridge(Node):
             ]
         )
         obs["observation"][-2:] = obs["desired_goal"] - obs["achieved_goal"]
-        return obs, self.obs_tracker.update(obs["observation"])
+        return obs, self.obs_tracker.update(obs["observation"]), True
 
     def is_multimodal_policy(self) -> bool:
         return self.agent.cfg.algo.name in ["DDiffPG", "DTDiffPG"]
