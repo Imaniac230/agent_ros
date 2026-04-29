@@ -111,6 +111,11 @@ class HardwareBridge(Node):
 
         self._inference_max: int = 0
 
+        # FIXME(effort): Value was roughly estimated experimentally, decide at which stage is the conversion
+        # actually going to be made (wrapper?,kinematics?,here?) and what actual units/values we're going
+        # to use (current?, torque?).
+        self._effort_current_max_inv: float = 1 / 20
+
         self._initialized: bool = False
         self._joint_states_initialized: bool = False
         self._imu_initialized: bool = False
@@ -260,23 +265,22 @@ class HardwareBridge(Node):
                 self._joint_states.velocity[
                     self._joint_states.name.index("orpheusxr_1_back_right_wheel_joint")
                 ],
-                # FIXME(effort): start publishing the effort data
-                # self._joint_states.effort[
-                #     self._joint_states.name.index("orpheusxr_1_front_left_wheel_joint")
-                # ],
-                # self._joint_states.effort[
-                #     self._joint_states.name.index("orpheusxr_1_front_right_wheel_joint")
-                # ],
-                # self._joint_states.effort[
-                #     self._joint_states.name.index("orpheusxr_1_back_left_wheel_joint")
-                # ],
-                # self._joint_states.effort[
-                #     self._joint_states.name.index("orpheusxr_1_back_right_wheel_joint")
-                # ],
-                0,
-                0,
-                0,
-                0,
+                self._joint_states.effort[
+                    self._joint_states.name.index("orpheusxr_1_front_left_wheel_joint")
+                ]
+                * self._effort_current_max_inv,
+                self._joint_states.effort[
+                    self._joint_states.name.index("orpheusxr_1_front_right_wheel_joint")
+                ]
+                * self._effort_current_max_inv,
+                self._joint_states.effort[
+                    self._joint_states.name.index("orpheusxr_1_back_left_wheel_joint")
+                ]
+                * self._effort_current_max_inv,
+                self._joint_states.effort[
+                    self._joint_states.name.index("orpheusxr_1_back_right_wheel_joint")
+                ]
+                * self._effort_current_max_inv,
                 self._imu.linear_acceleration.x,
                 self._imu.linear_acceleration.y,
                 self._imu.linear_acceleration.z,
