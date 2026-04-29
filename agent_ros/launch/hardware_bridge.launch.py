@@ -27,7 +27,7 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
     robot_number = LaunchConfiguration("robot_number")
 
     agent_path = LaunchConfiguration("agent_path")
-    model_name = LaunchConfiguration("model_name")
+    agent_model_name = LaunchConfiguration("agent_model_name")
     device = LaunchConfiguration("device")
 
     # Process launch variables
@@ -36,6 +36,10 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
         if robot_number.perform(context)
         else [robot_name]
     )
+    front_left_wheel_name = indexed_robot_name + ["_front_left_wheel_joint"]
+    rear_left_wheel_name = indexed_robot_name + ["_back_left_wheel_joint"]
+    front_right_wheel_name = indexed_robot_name + ["_front_right_wheel_joint"]
+    rear_right_wheel_name = indexed_robot_name + ["_back_right_wheel_joint"]
 
     # Actions - nodes
     hardware_bridge_node = Node(
@@ -45,8 +49,17 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
         name="hardware_bridge_node",
         parameters=[
             {"agent_path": agent_path},
-            {"model_name": model_name},
+            {"model_name": agent_model_name},
             {"device": device},
+            {"max_wheel_rps": 0.5},
+            {
+                "wheel_names": [
+                    front_left_wheel_name,
+                    front_right_wheel_name,
+                    rear_left_wheel_name,
+                    rear_right_wheel_name,
+                ]
+            },
         ],
         remappings=[
             ("imu", ["/"] + indexed_robot_name + ["/sensors/xsens_integrated/imu"]),
@@ -57,10 +70,22 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
             ("reset", "drive/reset"),
             ("enable", "agent/enable"),
             ("action", "agent/action"),
-            ("output_left_front_speed", "left_side/front_wheel_target_speed"),
-            ("output_right_front_speed", "right_side/front_wheel_target_speed"),
-            ("output_left_rear_speed", "left_side/rear_wheel_target_speed"),
-            ("output_right_rear_speed", "right_side/rear_wheel_target_speed"),
+            (
+                ["output_"] + front_left_wheel_name + ["_speed"],
+                "left_side/front_wheel_target_speed",
+            ),
+            (
+                ["output_"] + front_right_wheel_name + ["_speed"],
+                "right_side/front_wheel_target_speed",
+            ),
+            (
+                ["output_"] + rear_left_wheel_name + ["_speed"],
+                "left_side/rear_wheel_target_speed",
+            ),
+            (
+                ["output_"] + rear_right_wheel_name + ["_speed"],
+                "right_side/rear_wheel_target_speed",
+            ),
         ],
     )
 
@@ -68,20 +93,13 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
     hardware_bridge_exit_event_handler = RegisterEventHandler(
         event_handler=OnProcessExit(
             target_action=hardware_bridge_node,
-            on_exit=[
-                EmitEvent(event=Shutdown(reason="robot state publisher node exited"))
-            ],
+            on_exit=[EmitEvent(event=Shutdown(reason="hardware bridge node exited"))],
         )
     )
 
     # Return description
     return [
-        LaunchDescription(
-            [
-                hardware_bridge_node,
-                hardware_bridge_exit_event_handler,
-            ]
-        )
+        LaunchDescription([hardware_bridge_node, hardware_bridge_exit_event_handler])
     ]
 
 
@@ -100,11 +118,16 @@ def generate_launch_description():
                 description='Robot name (ex: "robot", default is the robot model).',
             ),
             DeclareLaunchArgument(
+                name="robot_number",
+                default_value="",
+                description='Robot number, which will be appended to the robot name if specified ("<name>_<number>").',
+            ),
+            DeclareLaunchArgument(
                 name="agent_path",
                 description="Path to the agent data folder.",
             ),
             DeclareLaunchArgument(
-                name="model_name",
+                name="agent_model_name",
                 default_value="model",
                 description="Model weights file name.",
             ),
@@ -112,11 +135,6 @@ def generate_launch_description():
                 name="device",
                 default_value="cpu",
                 description="Inference device.",
-            ),
-            DeclareLaunchArgument(
-                name="robot_number",
-                default_value="",
-                description='Robot number, which will be appended to the robot name if specified ("<name>_<number>").',
             ),
             # Perform the launch setup
             OpaqueFunction(function=launch_setup),

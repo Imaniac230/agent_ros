@@ -60,8 +60,6 @@ class MujocoBridge(Node):
             .bool_value
         )
 
-        self._namespace: str = "/orpheusxr_1/"
-
         self._speed_limit: float = 1.0
         self._fl_lock = Lock()
         self._front_left_speed: float = 0.0
@@ -102,89 +100,85 @@ class MujocoBridge(Node):
         )
         self.front_left_subscription = self.create_subscription(
             Float32,
-            self._namespace + "chassis/left_side/front_wheel_target_speed",
+            "chassis/left_side/front_wheel_target_speed",
             self.front_left_callback,
             10,
         )
         self.front_right_subscription = self.create_subscription(
             Float32,
-            self._namespace + "chassis/right_side/front_wheel_target_speed",
+            "chassis/right_side/front_wheel_target_speed",
             self.front_right_callback,
             10,
         )
         self.rear_left_subscription = self.create_subscription(
             Float32,
-            self._namespace + "chassis/left_side/rear_wheel_target_speed",
+            "chassis/left_side/rear_wheel_target_speed",
             self.rear_left_callback,
             10,
         )
         self.rear_right_subscription = self.create_subscription(
             Float32,
-            self._namespace + "chassis/right_side/rear_wheel_target_speed",
+            "chassis/right_side/rear_wheel_target_speed",
             self.rear_right_callback,
             10,
         )
         self.get_logger().info("Initializing twist subscriber for agent kinematics.")
         self.cmd_vel_subscription = self.create_subscription(
-            Twist, self._namespace + "chassis/cmd_vel", self.cmd_vel_callback, 10
+            Twist, "chassis/cmd_vel", self.cmd_vel_callback, 10
         )
 
         self.get_logger().info(
             "Initializing bool subscriber for environment resetting."
         )
         self.reset_subscription = self.create_subscription(
-            Bool, self._namespace + "chassis/drive/reset", self.reset_callback, 10
+            Bool, "chassis/drive/reset", self.reset_callback, 10
         )
 
         self.get_logger().info("Initializing IMU publisher from MuJoCo data.")
-        self.mj_imu_publisher = self.create_publisher(
-            Imu, self._namespace + "sensors/mujoco/imu", 10
-        )
+        self.mj_imu_publisher = self.create_publisher(Imu, "sensors/mujoco/imu", 10)
         self.mj_imu_timer = self.create_timer(0.0025, self.mj_imu_callback)
 
         self.mj_fl_vel_publisher = self.create_publisher(
-            Float32, self._namespace + "mujoco/left_side/front_wheel_speed", 10
+            Float32, "mujoco/left_side/front_wheel_speed", 10
         )
         self.mj_fr_vel_publisher = self.create_publisher(
-            Float32, self._namespace + "mujoco/right_side/front_wheel_speed", 10
+            Float32, "mujoco/right_side/front_wheel_speed", 10
         )
         self.mj_rl_vel_publisher = self.create_publisher(
-            Float32, self._namespace + "mujoco/left_side/rear_wheel_speed", 10
+            Float32, "mujoco/left_side/rear_wheel_speed", 10
         )
         self.mj_rr_vel_publisher = self.create_publisher(
-            Float32, self._namespace + "mujoco/right_side/rear_wheel_speed", 10
+            Float32, "mujoco/right_side/rear_wheel_speed", 10
         )
         self.target_fl_vel_publisher = self.create_publisher(
-            Float32, self._namespace + "mujoco/left_side/front_wheel_target_speed", 10
+            Float32, "mujoco/left_side/front_wheel_target_speed", 10
         )
         self.target_fr_vel_publisher = self.create_publisher(
-            Float32, self._namespace + "mujoco/right_side/front_wheel_target_speed", 10
+            Float32, "mujoco/right_side/front_wheel_target_speed", 10
         )
         self.target_rl_vel_publisher = self.create_publisher(
-            Float32, self._namespace + "mujoco/left_side/rear_wheel_target_speed", 10
+            Float32, "mujoco/left_side/rear_wheel_target_speed", 10
         )
         self.target_rr_vel_publisher = self.create_publisher(
-            Float32, self._namespace + "mujoco/right_side/rear_wheel_target_speed", 10
+            Float32, "mujoco/right_side/rear_wheel_target_speed", 10
         )
         self.fl_vel_diff_publisher = self.create_publisher(
-            Float32, self._namespace + "mujoco/left_side/front_wheel_speed_diff", 10
+            Float32, "mujoco/left_side/front_wheel_speed_diff", 10
         )
         self.fr_vel_diff_publisher = self.create_publisher(
-            Float32, self._namespace + "mujoco/right_side/front_wheel_speed_diff", 10
+            Float32, "mujoco/right_side/front_wheel_speed_diff", 10
         )
         self.rl_vel_diff_publisher = self.create_publisher(
-            Float32, self._namespace + "mujoco/left_side/rear_wheel_speed_diff", 10
+            Float32, "mujoco/left_side/rear_wheel_speed_diff", 10
         )
         self.rr_vel_diff_publisher = self.create_publisher(
-            Float32, self._namespace + "mujoco/right_side/rear_wheel_speed_diff", 10
+            Float32, "mujoco/right_side/rear_wheel_speed_diff", 10
         )
         self.controller_debug_timer = self.create_timer(
             0.1, self.controller_debug_callback
         )
 
-        self.goal_diff_publisher = self.create_publisher(
-            Twist, self._namespace + "mujoco/goal_diff", 10
-        )
+        self.goal_diff_publisher = self.create_publisher(Twist, "mujoco/goal_diff", 10)
         self.goal_diff_timer = self.create_timer(0.1, self.goal_diff_callback)
 
         self._mujoco_running: atomics.UINT = atomics.atomic(width=1, atype=atomics.UINT)

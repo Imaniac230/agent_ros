@@ -4,7 +4,7 @@ import torch
 import gymnasium as gym
 import numpy as np
 from collections import deque
-from typing import Dict, Tuple
+from typing import Dict, Tuple, List
 from scipy.spatial.transform import Rotation as R
 
 from rclpy.node import Node
@@ -47,6 +47,24 @@ class HardwareBridge(Node):
             self.get_parameter("device").get_parameter_value().string_value
         )
 
+        self.declare_parameter("max_wheel_rps", 0.1)
+        self._max_wheel_rps: float = (
+            self.get_parameter("max_wheel_rps").get_parameter_value().double_value
+        )
+        self.declare_parameter(
+            "wheel_names", ["front_left", "front_right", "rear_left", "rear_right"]
+        )
+        self._wheel_names: List[str] = (
+            self.get_parameter("wheel_names").get_parameter_value().string_array_value
+        )
+        # TODO(sanitize-names): filter out empty values and duplicates
+        if not self._wheel_names:
+            raise ValueError("Invalid parameter 'wheel_names', must not be empty.")
+        if len(self._wheel_names) != 4:
+            raise ValueError(
+                f"Invalid size of parameter 'wheel_names': {len(self._wheel_names)}. Must contain 4 names according to the Orpheus chassis model."
+            )
+
         # TODO(multithreadding): do we need to explicitly mutex data shared between groups or is this guaranteed implicitly?
         data_cb_group = MutuallyExclusiveCallbackGroup()
         inference_cb_group = MutuallyExclusiveCallbackGroup()
@@ -85,16 +103,11 @@ class HardwareBridge(Node):
             "Initializing action and individual wheel speed publishers."
         )
         self.action_publisher = self.create_publisher(Action, "action", 10)
-        self.fl_publisher = self.create_publisher(
-            Float32, "output_left_front_speed", 10
-        )
-        self.fr_publisher = self.create_publisher(
-            Float32, "output_right_front_speed", 10
-        )
-        self.rl_publisher = self.create_publisher(Float32, "output_left_rear_speed", 10)
-        self.rr_publisher = self.create_publisher(
-            Float32, "output_right_rear_speed", 10
-        )
+        self.wheel_publishers = dict()
+        for name in self._wheel_names:
+            self.wheel_publishers[name] = self.create_publisher(
+                Float32, f"output_{name}_speed", 10
+            )
 
         self.get_logger().info("Initializing inference timer.")
         self.inference_timer = self.create_timer(
@@ -207,14 +220,16 @@ class HardwareBridge(Node):
             action = np.zeros_like(self._last_action)
 
         self._last_action = action
+        action = np.clip(
+            action * self._speed_limit, -self._max_wheel_rps, self._max_wheel_rps
+        )
 
-        action *= self._speed_limit
         action_msg = Action()
         action_msg.header.stamp = self.get_clock().now().to_msg()
-        action_msg.name.append("front_left")
-        action_msg.name.append("front_right")
-        action_msg.name.append("rear_left")
-        action_msg.name.append("rear_right")
+        action_msg.name.append(self._wheel_names[0])
+        action_msg.name.append(self._wheel_names[1])
+        action_msg.name.append(self._wheel_names[2])
+        action_msg.name.append(self._wheel_names[3])
         action_msg.value.append(action[0])
         action_msg.value.append(action[1])
         action_msg.value.append(action[2])
@@ -222,14 +237,9 @@ class HardwareBridge(Node):
         self.action_publisher.publish(action_msg)
         if self.enable:
             speed_msg = Float32()
-            speed_msg.data = float(action[0])
-            self.fl_publisher.publish(speed_msg)
-            speed_msg.data = float(action[1])
-            self.fr_publisher.publish(speed_msg)
-            speed_msg.data = float(action[2])
-            self.rl_publisher.publish(speed_msg)
-            speed_msg.data = float(action[3])
-            self.rr_publisher.publish(speed_msg)
+            for idx, name in enumerate(self._wheel_names):
+                speed_msg.data = float(action[idx])
+                self.wheel_publishers[name].publish(speed_msg)
 
     def get_obs(self) -> Tuple[Dict[str, np.ndarray], np.ndarray]:
         obs = dict()
@@ -254,31 +264,31 @@ class HardwareBridge(Node):
                 self._imu.angular_velocity.y,
                 self._imu.angular_velocity.z,
                 self._joint_states.velocity[
-                    self._joint_states.name.index("orpheusxr_1_front_left_wheel_joint")
+                    self._joint_states.name.index(self._wheel_names[0])
                 ],
                 self._joint_states.velocity[
-                    self._joint_states.name.index("orpheusxr_1_front_right_wheel_joint")
+                    self._joint_states.name.index(self._wheel_names[1])
                 ],
                 self._joint_states.velocity[
-                    self._joint_states.name.index("orpheusxr_1_back_left_wheel_joint")
+                    self._joint_states.name.index(self._wheel_names[2])
                 ],
                 self._joint_states.velocity[
-                    self._joint_states.name.index("orpheusxr_1_back_right_wheel_joint")
+                    self._joint_states.name.index(self._wheel_names[3])
                 ],
                 self._joint_states.effort[
-                    self._joint_states.name.index("orpheusxr_1_front_left_wheel_joint")
+                    self._joint_states.name.index(self._wheel_names[0])
                 ]
                 * self._effort_current_max_inv,
                 self._joint_states.effort[
-                    self._joint_states.name.index("orpheusxr_1_front_right_wheel_joint")
+                    self._joint_states.name.index(self._wheel_names[1])
                 ]
                 * self._effort_current_max_inv,
                 self._joint_states.effort[
-                    self._joint_states.name.index("orpheusxr_1_back_left_wheel_joint")
+                    self._joint_states.name.index(self._wheel_names[2])
                 ]
                 * self._effort_current_max_inv,
                 self._joint_states.effort[
-                    self._joint_states.name.index("orpheusxr_1_back_right_wheel_joint")
+                    self._joint_states.name.index(self._wheel_names[3])
                 ]
                 * self._effort_current_max_inv,
                 self._imu.linear_acceleration.x,
