@@ -12,6 +12,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 
 from std_msgs.msg import Bool
+from std_msgs.msg import Float32
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Imu, JointState
 from nav_msgs.msg import Odometry
@@ -80,8 +81,20 @@ class HardwareBridge(Node):
             Bool, "enable", self.enable_callback, 10, callback_group=data_cb_group
         )
 
-        self.get_logger().info("Initializing action publisher.")
+        self.get_logger().info(
+            "Initializing action and individual wheel speed publishers."
+        )
         self.action_publisher = self.create_publisher(Action, "action", 10)
+        self.fl_publisher = self.create_publisher(
+            Float32, "output_left_front_speed", 10
+        )
+        self.fr_publisher = self.create_publisher(
+            Float32, "output_right_front_speed", 10
+        )
+        self.rl_publisher = self.create_publisher(Float32, "output_left_rear_speed", 10)
+        self.rr_publisher = self.create_publisher(
+            Float32, "output_right_rear_speed", 10
+        )
 
         self.get_logger().info("Initializing inference timer.")
         self.inference_timer = self.create_timer(
@@ -190,6 +203,7 @@ class HardwareBridge(Node):
 
         self._last_action = action
 
+        action *= self._speed_limit
         action_msg = Action()
         action_msg.header.stamp = self.get_clock().now().to_msg()
         action_msg.name.append("front_left")
@@ -201,6 +215,16 @@ class HardwareBridge(Node):
         action_msg.value.append(action[2])
         action_msg.value.append(action[3])
         self.action_publisher.publish(action_msg)
+        if self.enable:
+            speed_msg = Float32()
+            speed_msg.data = float(action[0])
+            self.fl_publisher.publish(speed_msg)
+            speed_msg.data = float(action[1])
+            self.fr_publisher.publish(speed_msg)
+            speed_msg.data = float(action[2])
+            self.rl_publisher.publish(speed_msg)
+            speed_msg.data = float(action[3])
+            self.rr_publisher.publish(speed_msg)
 
     def get_obs(self) -> Tuple[Dict[str, np.ndarray], np.ndarray]:
         obs = dict()
@@ -332,9 +356,10 @@ class HardwareBridge(Node):
         self.get_logger().info(f"Using torch device: {cfg.device}")
 
         # TODO(simulation): we should decouple the actual hardware deployment from simulation dependencies
+        env = gym.make("OrpheusLocomotion-v0")
+        self._speed_limit = env.unwrapped._velocity_limit / (2 * np.pi)
         self.obs_tracker = ObservationTracker(
-            gym.make("OrpheusLocomotion-v0").observation_space["observation"],
-            cfg.observation_history_len,
+            env.observation_space["observation"], cfg.observation_history_len
         )
 
         algo_name = cfg.algo.name

@@ -57,6 +57,10 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
             ("reset", "drive/reset"),
             ("enable", "agent/enable"),
             ("action", "agent/action"),
+            ("output_left_front_speed", "left_side/front_wheel_target_speed"),
+            ("output_right_front_speed", "right_side/front_wheel_target_speed"),
+            ("output_left_rear_speed", "left_side/rear_wheel_target_speed"),
+            ("output_right_rear_speed", "right_side/rear_wheel_target_speed"),
         ],
     )
 
