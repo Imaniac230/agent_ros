@@ -88,6 +88,17 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
             ),
         ],
     )
+    static_odometry_node = Node(
+        package="odometry_filter",
+        namespace=indexed_robot_name + ["/chassis"],
+        executable="static_odometry_node",
+        name="static_odometry_node",
+        parameters=[{"joint_velocity_threshold": 0.2}],
+        remappings=[
+            ("input_odometry", "odometry"),
+            ("output_odometry", "odometry_static"),
+        ],
+    )
 
     # Actions - handlers
     hardware_bridge_exit_event_handler = RegisterEventHandler(
@@ -99,7 +110,13 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
 
     # Return description
     return [
-        LaunchDescription([hardware_bridge_node, hardware_bridge_exit_event_handler])
+        LaunchDescription(
+            [
+                hardware_bridge_node,
+                static_odometry_node,
+                hardware_bridge_exit_event_handler,
+            ]
+        )
     ]
 
 
