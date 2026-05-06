@@ -60,6 +60,8 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
                     rear_right_wheel_name,
                 ]
             },
+            {"action_period_seconds": 0.1},
+            {"log_inference_time": True},
         ],
         remappings=[
             ("imu", ["/"] + indexed_robot_name + ["/sensors/xsens_integrated/imu"]),

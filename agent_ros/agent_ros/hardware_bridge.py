@@ -65,6 +65,17 @@ class HardwareBridge(Node):
                 f"Invalid size of parameter 'wheel_names': {len(self._wheel_names)}. Must contain 4 names according to the Orpheus chassis model."
             )
 
+        self.declare_parameter("action_period_seconds", 0.05)
+        self._action_period: float = (
+            self.get_parameter("action_period_seconds")
+            .get_parameter_value()
+            .double_value
+        )
+        self.declare_parameter("log_inference_time", False)
+        self._log_inference_time: bool = (
+            self.get_parameter("log_inference_time").get_parameter_value().bool_value
+        )
+
         # TODO(multithreadding): do we need to explicitly mutex data shared between groups or is this guaranteed implicitly?
         data_cb_group = MutuallyExclusiveCallbackGroup()
         inference_cb_group = MutuallyExclusiveCallbackGroup()
@@ -111,7 +122,9 @@ class HardwareBridge(Node):
 
         self.get_logger().info("Initializing inference timer.")
         self.inference_timer = self.create_timer(
-            0.05, self.inference_callback, callback_group=inference_cb_group
+            self._action_period,
+            self.inference_callback,
+            callback_group=inference_cb_group,
         )
 
         self._joint_states = JointState()
@@ -215,21 +228,21 @@ class HardwareBridge(Node):
             return
 
         if self.enable and np.any(obs["desired_goal"]):
-            start = time.time_ns()
-            action = self.agent_action(obs["observation"], obs_hist)
-            inference_millis = int(round((time.time_ns() - start) * 1e-6))
-            if inference_millis > self._inference_max:
-                self._inference_max = inference_millis
-            self.get_logger().info(
-                f"inference time: {inference_millis} milliseconds (total max: {self._inference_max})"
-            )
+            if self._log_inference_time:
+                start = time.time_ns()
+                action = self.agent_action(obs["observation"], obs_hist)
+                inference_millis = int(round((time.time_ns() - start) * 1e-6))
+                if inference_millis > self._inference_max:
+                    self._inference_max = inference_millis
+                self.get_logger().info(
+                    f"inference time: {inference_millis} milliseconds (total max: {self._inference_max})"
+                )
+            else:
+                action = self.agent_action(obs["observation"], obs_hist)
         else:
             action = np.zeros_like(self._last_action)
 
         self._last_action = action
-        action = np.clip(
-            action * self._speed_limit, -self._max_wheel_rps, self._max_wheel_rps
-        )
 
         action_msg = Action()
         action_msg.header.stamp = self.get_clock().now().to_msg()
@@ -242,10 +255,14 @@ class HardwareBridge(Node):
         action_msg.value.append(action[2])
         action_msg.value.append(action[3])
         self.action_publisher.publish(action_msg)
+
         if self.enable:
+            speed = np.clip(
+                action * self._speed_limit, -self._max_wheel_rps, self._max_wheel_rps
+            )
             speed_msg = Float32()
             for idx, name in enumerate(self._wheel_names):
-                speed_msg.data = float(action[idx])
+                speed_msg.data = float(speed[idx])
                 self.wheel_publishers[name].publish(speed_msg)
 
     def get_obs(self) -> Tuple[Dict[str, np.ndarray], np.ndarray, bool]:
