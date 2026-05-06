@@ -53,6 +53,10 @@ class MujocoBridge(Node):
         self._device: str = (
             self.get_parameter("device").get_parameter_value().string_value
         )
+        self.declare_parameter("log_inference_time", False)
+        self._log_inference_time: bool = (
+            self.get_parameter("log_inference_time").get_parameter_value().bool_value
+        )
         self.declare_parameter("debug_wheel_controller", False)
         self._debug_wheel_controller: bool = (
             self.get_parameter("debug_wheel_controller")
@@ -452,9 +456,10 @@ class MujocoBridge(Node):
                 inference_millis = int(round((time.time_ns() - start) * 1e-6))
                 if inference_millis > self._inference_max:
                     self._inference_max = inference_millis
-                print(
-                    f"inference time: {inference_millis} milliseconds (total max: {self._inference_max})"
-                )
+                if self._log_inference_time:
+                    print(
+                        f"inference time: {inference_millis} milliseconds (total max: {self._inference_max})"
+                    )
                 if not np.any(obs["desired_goal"]):
                     action = np.zeros_like(action)
             else:

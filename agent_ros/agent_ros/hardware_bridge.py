@@ -76,6 +76,11 @@ class HardwareBridge(Node):
             self.get_parameter("log_inference_time").get_parameter_value().bool_value
         )
 
+        self.get_logger().info(
+            f"Configured params:\n\tagent: '{self._agent_path}/models/{self._model_name}.pth', inference device: {self._device}, "
+            f"max wheel speed: {self._max_wheel_rps} RPS, wheel names: {self._wheel_names}, action period: {self._action_period} s"
+        )
+
         # TODO(multithreadding): do we need to explicitly mutex data shared between groups or is this guaranteed implicitly?
         data_cb_group = MutuallyExclusiveCallbackGroup()
         inference_cb_group = MutuallyExclusiveCallbackGroup()
