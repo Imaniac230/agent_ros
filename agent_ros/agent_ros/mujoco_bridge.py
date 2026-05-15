@@ -49,6 +49,10 @@ class MujocoBridge(Node):
             .get_parameter_value()
             .integer_value
         )
+        self.declare_parameter("random_terrain_reset", False)
+        self._random_terrain_reset: bool = (
+            self.get_parameter("random_terrain_reset").get_parameter_value().bool_value
+        )
         self.declare_parameter("device", "cpu")
         self._device: str = (
             self.get_parameter("device").get_parameter_value().string_value
@@ -376,6 +380,7 @@ class MujocoBridge(Node):
         env = gym.make(
             "OrpheusLocomotion-v0",
             goal_sampler=manual_goal_sampler,
+            random_terrain_reset=self._random_terrain_reset,
             render_mode="human",
         )
         self._speed_limit = env.unwrapped._velocity_limit
@@ -406,11 +411,7 @@ class MujocoBridge(Node):
                 )
                 agent = agent_class(
                     env=EnvWrapper(
-                        gym.make_vec(
-                            cfg.env.name,
-                            num_envs=cfg.num_envs,
-                            render_mode="rgb_array",
-                        ),
+                        gym.make_vec(cfg.env.name, render_mode="rgb_array"),
                         observation_history_len=cfg.observation_history_len,
                         use_observation_history=cfg.use_obs_history,
                         eval_mode=True,
