@@ -1,6 +1,7 @@
 import time
 import rclpy
 import torch
+import os
 import gymnasium as gym
 import numpy as np
 from collections import deque
@@ -181,6 +182,91 @@ class HardwareBridge(Node):
             return False
         return self._enable.data
 
+    @property
+    def roll_pitch(self) -> Tuple[float, float]:
+        roll, pitch, _ = (
+            R.from_quat(
+                [
+                    self._imu.orientation.w,
+                    self._imu.orientation.x,
+                    self._imu.orientation.y,
+                    self._imu.orientation.z,
+                ],
+                scalar_first=True,
+            )
+            .as_euler("xyz", degrees=False)
+            .tolist()
+        )
+        return roll, pitch
+
+    @property
+    def angular_velocity(self) -> np.ndarray:
+        return np.array(
+            [
+                self._imu.angular_velocity.x,
+                self._imu.angular_velocity.y,
+                self._imu.angular_velocity.z,
+            ]
+        )
+
+    @property
+    def joint_velocity(self) -> np.ndarray:
+        return np.array(
+            [
+                self._joint_states.velocity[
+                    self._joint_states.name.index(self._wheel_names[0])
+                ],
+                self._joint_states.velocity[
+                    self._joint_states.name.index(self._wheel_names[1])
+                ],
+                self._joint_states.velocity[
+                    self._joint_states.name.index(self._wheel_names[2])
+                ],
+                self._joint_states.velocity[
+                    self._joint_states.name.index(self._wheel_names[3])
+                ],
+            ]
+        )
+
+    @property
+    def joint_effort(self) -> np.ndarray:
+        return np.array(
+            [
+                self._joint_states.effort[
+                    self._joint_states.name.index(self._wheel_names[0])
+                ],
+                self._joint_states.effort[
+                    self._joint_states.name.index(self._wheel_names[1])
+                ],
+                self._joint_states.effort[
+                    self._joint_states.name.index(self._wheel_names[2])
+                ],
+                self._joint_states.effort[
+                    self._joint_states.name.index(self._wheel_names[3])
+                ],
+            ]
+        )
+
+    @property
+    def linear_acceleration(self) -> np.ndarray:
+        return np.array(
+            [
+                self._imu.linear_acceleration.x,
+                self._imu.linear_acceleration.y,
+                self._imu.linear_acceleration.z,
+            ]
+        )
+
+    @property
+    def achieved_goal(self) -> np.ndarray:
+        return np.array(
+            [self._odometry.twist.twist.linear.x, self._odometry.twist.twist.angular.z]
+        )
+
+    @property
+    def desired_goal(self) -> np.ndarray:
+        return np.array([self._cmd_vel.linear.x, self._cmd_vel.angular.z])
+
     def joint_states_callback(self, msg):
         self._joint_states = msg
         self._joint_states_initialized = True
@@ -275,81 +361,36 @@ class HardwareBridge(Node):
             self.get_logger().warn(
                 "Could not acquire valid observation data.", throttle_duration_sec=1.0
             )
-            return dict(), np.array(0), False
+            return {}, np.array(0), False
 
-        obs = dict()
-        roll, pitch, _ = (
-            R.from_quat(
-                [
-                    self._imu.orientation.w,
-                    self._imu.orientation.x,
-                    self._imu.orientation.y,
-                    self._imu.orientation.z,
-                ],
-                scalar_first=True,
+        # TODO(deepcopy): check if we shouldn't make copies of all data here to avoid unexpected changes
+        # TODO(obs-config): implement support for settings from the environment config as necessary
+        position = self.roll_pitch
+        velocity = np.concatenate([self.angular_velocity, self.joint_velocity])
+        torque = np.clip(self.joint_effort * self._effort_current_max_inv, -1.0, 1.0)
+        acceleration = self.linear_acceleration
+        action = self._last_action
+        goal_direction = self.desired_goal - self.achieved_goal
+
+        if int(os.getenv("DEBUG", "0")) == 1:
+            self.get_logger().info(
+                f"\n\tpositions:      {[f'{p:.9f}' for p in position]}"
+                f"\n\tvelocities:     {[f'{v:.9f}' for v in velocity]}"
+                f"\n\ttorques:        {[f'{t:.9f}' for t in torque]}"
+                f"\n\taccelerations:  {[f'{a:.9f}' for a in acceleration]}"
+                f"\n\taction:         {[f'{a:.9f}' for a in action]}"
+                f"\n\tgoal direction: {[f'{gd:.9f}' for gd in goal_direction]}"
+                f"\n\tgoal achieved:  {[f'{v:.9f}' for v in self.achieved_goal]}"
+                f"\n\tgoal desired:   {[f'{g:.9f}' for g in self.desired_goal]}"
             )
-            .as_euler("xyz", degrees=False)
-            .tolist()
-        )
-        obs["observation"] = np.array(
-            [
-                roll,
-                pitch,
-                self._imu.angular_velocity.x,
-                self._imu.angular_velocity.y,
-                self._imu.angular_velocity.z,
-                self._joint_states.velocity[
-                    self._joint_states.name.index(self._wheel_names[0])
-                ],
-                self._joint_states.velocity[
-                    self._joint_states.name.index(self._wheel_names[1])
-                ],
-                self._joint_states.velocity[
-                    self._joint_states.name.index(self._wheel_names[2])
-                ],
-                self._joint_states.velocity[
-                    self._joint_states.name.index(self._wheel_names[3])
-                ],
-                self._joint_states.effort[
-                    self._joint_states.name.index(self._wheel_names[0])
-                ]
-                * self._effort_current_max_inv,
-                self._joint_states.effort[
-                    self._joint_states.name.index(self._wheel_names[1])
-                ]
-                * self._effort_current_max_inv,
-                self._joint_states.effort[
-                    self._joint_states.name.index(self._wheel_names[2])
-                ]
-                * self._effort_current_max_inv,
-                self._joint_states.effort[
-                    self._joint_states.name.index(self._wheel_names[3])
-                ]
-                * self._effort_current_max_inv,
-                self._imu.linear_acceleration.x,
-                self._imu.linear_acceleration.y,
-                self._imu.linear_acceleration.z,
-                self._last_action[0],
-                self._last_action[1],
-                self._last_action[2],
-                self._last_action[3],
-                0,
-                0,
-            ]
-        )
-        obs["desired_goal"] = np.array(
-            [
-                self._cmd_vel.linear.x,
-                self._cmd_vel.angular.z,
-            ]
-        )
-        obs["achieved_goal"] = np.array(
-            [
-                self._odometry.twist.twist.linear.x,
-                self._odometry.twist.twist.angular.z,
-            ]
-        )
-        obs["observation"][-2:] = obs["desired_goal"] - obs["achieved_goal"]
+
+        obs = {
+            "observation": np.concatenate(
+                [position, velocity, torque, acceleration, action, goal_direction]
+            ),
+            "achieved_goal": self.achieved_goal,
+            "desired_goal": self.desired_goal,
+        }
         return obs, self.obs_tracker.update(obs["observation"]), True
 
     def is_multimodal_policy(self) -> bool:
