@@ -433,7 +433,7 @@ class HardwareBridge(Node):
             self._target_horizon_len -= 1
         else:
             action = self.agent.get_actions(obs, obs_hist, sample=False).detach()
-        return action[0].cpu().numpy()
+        return action.mean(dim=0).cpu().numpy()
 
     def load_agent(self) -> None:
         torch.set_float32_matmul_precision("high")
@@ -441,13 +441,11 @@ class HardwareBridge(Node):
         cfg = OmegaConf.load(f"{self._agent_path}/.hydra/config.yaml")
         cfg.artifact = f"{self._agent_path}/models/{self._model_name}.pth"
         cfg.device = self._device
-        cfg.num_envs = 1
-        cfg.eval_num_envs = 1
         self.get_logger().info(f"Using torch device: {cfg.device}")
 
         # TODO(simulation): we should decouple the actual hardware deployment from simulation dependencies
         env = gym.make("OrpheusLocomotion-v0")
-        self._speed_limit = env.unwrapped._velocity_limit / (2 * np.pi)
+        self._speed_limit = env.unwrapped._velocity_limit / (2.0 * np.pi)
         self.obs_tracker = ObservationTracker(
             env.observation_space["observation"], cfg.observation_history_len
         )
@@ -459,11 +457,7 @@ class HardwareBridge(Node):
         agent_class = load_class_from_path(algo_name, alg_name_to_path[algo_name])
         self.agent = agent_class(
             env=EnvWrapper(
-                gym.make_vec(
-                    cfg.env.name,
-                    num_envs=cfg.num_envs,
-                    render_mode="rgb_array",
-                ),
+                gym.make_vec(cfg.env.name, render_mode="rgb_array"),
                 observation_history_len=cfg.observation_history_len,
                 use_observation_history=cfg.use_obs_history,
                 eval_mode=True,

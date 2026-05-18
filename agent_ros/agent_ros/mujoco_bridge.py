@@ -1,6 +1,5 @@
 import time
 import rclpy
-import math
 import atomics
 import torch
 import gymnasium as gym
@@ -68,7 +67,7 @@ class MujocoBridge(Node):
             .bool_value
         )
 
-        self._speed_limit: float = 1.0
+        self._velocity_limit: float = 1.0
         self._fl_lock = Lock()
         self._front_left_speed: float = 0.0
         self._fr_lock = Lock()
@@ -87,18 +86,18 @@ class MujocoBridge(Node):
         self._mj_imu = Imu()
 
         self._controller_debug_lock = Lock()
-        self._mj_fl_vel = Float32()
-        self._mj_fr_vel = Float32()
-        self._mj_rl_vel = Float32()
-        self._mj_rr_vel = Float32()
-        self._target_fl_vel = Float32()
-        self._target_fr_vel = Float32()
-        self._target_rl_vel = Float32()
-        self._target_rr_vel = Float32()
-        self._fl_vel_diff = Float32()
-        self._fr_vel_diff = Float32()
-        self._rl_vel_diff = Float32()
-        self._rr_vel_diff = Float32()
+        self._mj_fl_spd = Float32()
+        self._mj_fr_spd = Float32()
+        self._mj_rl_spd = Float32()
+        self._mj_rr_spd = Float32()
+        self._target_fl_spd = Float32()
+        self._target_fr_spd = Float32()
+        self._target_rl_spd = Float32()
+        self._target_rr_spd = Float32()
+        self._fl_spd_diff = Float32()
+        self._fr_spd_diff = Float32()
+        self._rl_spd_diff = Float32()
+        self._rr_spd_diff = Float32()
 
         self._goal_diff_lock = Lock()
         self._goal_diff = Twist()
@@ -146,40 +145,40 @@ class MujocoBridge(Node):
         self.mj_imu_publisher = self.create_publisher(Imu, "sensors/mujoco/imu", 10)
         self.mj_imu_timer = self.create_timer(0.0025, self.mj_imu_callback)
 
-        self.mj_fl_vel_publisher = self.create_publisher(
+        self.mj_fl_spd_publisher = self.create_publisher(
             Float32, "mujoco/left_side/front_wheel_speed", 10
         )
-        self.mj_fr_vel_publisher = self.create_publisher(
+        self.mj_fr_spd_publisher = self.create_publisher(
             Float32, "mujoco/right_side/front_wheel_speed", 10
         )
-        self.mj_rl_vel_publisher = self.create_publisher(
+        self.mj_rl_spd_publisher = self.create_publisher(
             Float32, "mujoco/left_side/rear_wheel_speed", 10
         )
-        self.mj_rr_vel_publisher = self.create_publisher(
+        self.mj_rr_spd_publisher = self.create_publisher(
             Float32, "mujoco/right_side/rear_wheel_speed", 10
         )
-        self.target_fl_vel_publisher = self.create_publisher(
+        self.target_fl_spd_publisher = self.create_publisher(
             Float32, "mujoco/left_side/front_wheel_target_speed", 10
         )
-        self.target_fr_vel_publisher = self.create_publisher(
+        self.target_fr_spd_publisher = self.create_publisher(
             Float32, "mujoco/right_side/front_wheel_target_speed", 10
         )
-        self.target_rl_vel_publisher = self.create_publisher(
+        self.target_rl_spd_publisher = self.create_publisher(
             Float32, "mujoco/left_side/rear_wheel_target_speed", 10
         )
-        self.target_rr_vel_publisher = self.create_publisher(
+        self.target_rr_spd_publisher = self.create_publisher(
             Float32, "mujoco/right_side/rear_wheel_target_speed", 10
         )
-        self.fl_vel_diff_publisher = self.create_publisher(
+        self.fl_spd_diff_publisher = self.create_publisher(
             Float32, "mujoco/left_side/front_wheel_speed_diff", 10
         )
-        self.fr_vel_diff_publisher = self.create_publisher(
+        self.fr_spd_diff_publisher = self.create_publisher(
             Float32, "mujoco/right_side/front_wheel_speed_diff", 10
         )
-        self.rl_vel_diff_publisher = self.create_publisher(
+        self.rl_spd_diff_publisher = self.create_publisher(
             Float32, "mujoco/left_side/rear_wheel_speed_diff", 10
         )
-        self.rr_vel_diff_publisher = self.create_publisher(
+        self.rr_spd_diff_publisher = self.create_publisher(
             Float32, "mujoco/right_side/rear_wheel_speed_diff", 10
         )
         self.controller_debug_timer = self.create_timer(
@@ -208,19 +207,19 @@ class MujocoBridge(Node):
 
     def front_left_callback(self, msg):
         with self._fl_lock:
-            self._front_left_speed = 2 * math.pi * msg.data
+            self._front_left_speed = msg.data
 
     def front_right_callback(self, msg):
         with self._fr_lock:
-            self._front_right_speed = 2 * math.pi * msg.data
+            self._front_right_speed = msg.data
 
     def rear_left_callback(self, msg):
         with self._rl_lock:
-            self._rear_left_speed = 2 * math.pi * msg.data
+            self._rear_left_speed = msg.data
 
     def rear_right_callback(self, msg):
         with self._rr_lock:
-            self._rear_right_speed = 2 * math.pi * msg.data
+            self._rear_right_speed = msg.data
 
     def cmd_vel_callback(self, msg):
         with self._cmd_vel_lock:
@@ -237,18 +236,18 @@ class MujocoBridge(Node):
     def controller_debug_callback(self):
         if self._debug_wheel_controller:
             with self._controller_debug_lock:
-                self.mj_fl_vel_publisher.publish(self._mj_fl_vel)
-                self.mj_fr_vel_publisher.publish(self._mj_fr_vel)
-                self.mj_rl_vel_publisher.publish(self._mj_rl_vel)
-                self.mj_rr_vel_publisher.publish(self._mj_rr_vel)
-                self.target_fl_vel_publisher.publish(self._target_fl_vel)
-                self.target_fr_vel_publisher.publish(self._target_fr_vel)
-                self.target_rl_vel_publisher.publish(self._target_rl_vel)
-                self.target_rr_vel_publisher.publish(self._target_rr_vel)
-                self.fl_vel_diff_publisher.publish(self._fl_vel_diff)
-                self.fr_vel_diff_publisher.publish(self._fr_vel_diff)
-                self.rl_vel_diff_publisher.publish(self._rl_vel_diff)
-                self.rr_vel_diff_publisher.publish(self._rr_vel_diff)
+                self.mj_fl_spd_publisher.publish(self._mj_fl_spd)
+                self.mj_fr_spd_publisher.publish(self._mj_fr_spd)
+                self.mj_rl_spd_publisher.publish(self._mj_rl_spd)
+                self.mj_rr_spd_publisher.publish(self._mj_rr_spd)
+                self.target_fl_spd_publisher.publish(self._target_fl_spd)
+                self.target_fr_spd_publisher.publish(self._target_fr_spd)
+                self.target_rl_spd_publisher.publish(self._target_rl_spd)
+                self.target_rr_spd_publisher.publish(self._target_rr_spd)
+                self.fl_spd_diff_publisher.publish(self._fl_spd_diff)
+                self.fr_spd_diff_publisher.publish(self._fr_spd_diff)
+                self.rl_spd_diff_publisher.publish(self._rl_spd_diff)
+                self.rr_spd_diff_publisher.publish(self._rr_spd_diff)
 
     def goal_diff_callback(self):
         with self._goal_diff_lock:
@@ -269,7 +268,9 @@ class MujocoBridge(Node):
             rl = self._rear_left_speed
         with self._rr_lock:
             rr = self._rear_right_speed
-        return np.array([fl, fr, rl, rr]) / self._speed_limit
+        return np.clip(
+            2.0 * np.pi * np.array([fl, fr, rl, rr]) / self._velocity_limit, -1.0, 1.0
+        )
 
     def agent_action(self, cfg, obs, obs_hist, agent) -> np.ndarray:
         obs = torch.tensor(obs, device=cfg.device, dtype=torch.float32).unsqueeze(0)
@@ -300,7 +301,7 @@ class MujocoBridge(Node):
             self._target_horizon_len -= 1
         else:
             action = agent.get_actions(obs, obs_hist, sample=False).detach()
-        return action[0].cpu().numpy()
+        return action.mean(dim=0).cpu().numpy()
 
     def set_target_observation(self, obs):
         with self._cmd_vel_lock:
@@ -344,25 +345,25 @@ class MujocoBridge(Node):
 
     def set_debug_vel_data(self, env, action):
         if self._debug_wheel_controller:
-            actual = env.data.qvel.flat.copy()[-4:]
-            desired = action * self._speed_limit
+            actual = env.data.qvel.flat.copy()[-4:] / (2.0 * np.pi)
+            desired = action * self._velocity_limit / (2.0 * np.pi)
             diff = desired - actual
             print(f"desired: {[f'{a:.6f}' for a in desired]}")
             print(f"actual : {[f'{v:.6f}' for v in actual]}")
             print(f"diff   : {[f'{d:.6f}' for d in diff]}")
             with self._controller_debug_lock:
-                self._mj_fl_vel.data = actual[0]
-                self._mj_fr_vel.data = actual[1]
-                self._mj_rl_vel.data = actual[2]
-                self._mj_rr_vel.data = actual[3]
-                self._target_fl_vel.data = desired[0]
-                self._target_fr_vel.data = desired[1]
-                self._target_rl_vel.data = desired[2]
-                self._target_rr_vel.data = desired[3]
-                self._fl_vel_diff.data = diff[0]
-                self._fr_vel_diff.data = diff[1]
-                self._rl_vel_diff.data = diff[2]
-                self._rr_vel_diff.data = diff[3]
+                self._mj_fl_spd.data = actual[0]
+                self._mj_fr_spd.data = actual[1]
+                self._mj_rl_spd.data = actual[2]
+                self._mj_rr_spd.data = actual[3]
+                self._target_fl_spd.data = desired[0]
+                self._target_fr_spd.data = desired[1]
+                self._target_rl_spd.data = desired[2]
+                self._target_rr_spd.data = desired[3]
+                self._fl_spd_diff.data = diff[0]
+                self._fr_spd_diff.data = diff[1]
+                self._rl_spd_diff.data = diff[2]
+                self._rr_spd_diff.data = diff[3]
 
     def set_goal_diff_data(self, diff):
         with self._goal_diff_lock:
@@ -383,7 +384,7 @@ class MujocoBridge(Node):
             random_terrain_reset=self._random_terrain_reset,
             render_mode="human",
         )
-        self._speed_limit = env.unwrapped._velocity_limit
+        self._velocity_limit = env.unwrapped._velocity_limit
         observation_space = env.observation_space["observation"]
         obs, _ = env.reset()
         self.set_target_observation(obs)
