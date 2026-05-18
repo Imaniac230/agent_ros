@@ -444,10 +444,10 @@ class HardwareBridge(Node):
         self.get_logger().info(f"Using torch device: {cfg.device}")
 
         # TODO(simulation): we should decouple the actual hardware deployment from simulation dependencies
-        env = gym.make("OrpheusLocomotion-v0")
-        self._speed_limit = env.unwrapped._velocity_limit / (2.0 * np.pi)
         self.obs_tracker = ObservationTracker(
-            env.observation_space["observation"], cfg.observation_history_len
+            gym.make(cfg.env.name).observation_space["observation"],
+            cfg.observation_history_len,
+            eval_mode=True,
         )
 
         algo_name = cfg.algo.name
@@ -469,6 +469,7 @@ class HardwareBridge(Node):
         if cfg.algo.obs_norm:
             load_model(self.agent.obs_rms, "obs_rms", cfg)
 
+        self._speed_limit: float = cfg.env.velocity_limit / (2.0 * np.pi)
         # NOTE: Additional helpers for transformer policies, we are working only with
         # a single env syntax here, so this is greatly simplified.
         # sequence of batched actions of shape (B, action_dim)

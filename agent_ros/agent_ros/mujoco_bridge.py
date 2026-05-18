@@ -66,8 +66,21 @@ class MujocoBridge(Node):
             .get_parameter_value()
             .bool_value
         )
+        self.declare_parameter("override_velocity_limits", False)
+        self._override_limits: bool = (
+            self.get_parameter("override_velocity_limits")
+            .get_parameter_value()
+            .bool_value
+        )
+        self.declare_parameter("velocity_limit", 3.0 * 2.0 * np.pi)
+        self._velocity_limit: float = (
+            self.get_parameter("velocity_limit").get_parameter_value().double_value
+        )
+        self.declare_parameter("velocity_ramp_step", 5.0 * 2.0 * np.pi)
+        self._velocity_ramp_step: float = (
+            self.get_parameter("velocity_ramp_step").get_parameter_value().double_value
+        )
 
-        self._velocity_limit: float = 1.0
         self._fl_lock = Lock()
         self._front_left_speed: float = 0.0
         self._fr_lock = Lock()
@@ -259,7 +272,7 @@ class MujocoBridge(Node):
     def is_transformer_policy(self, cfg) -> bool:
         return cfg.algo.name in ["DTDiffPG", "TDIPO"]
 
-    def kinematic_action(self) -> np.ndarray:
+    def kinematic_action(self, env) -> np.ndarray:
         with self._fl_lock:
             fl = self._front_left_speed
         with self._fr_lock:
@@ -269,7 +282,9 @@ class MujocoBridge(Node):
         with self._rr_lock:
             rr = self._rear_right_speed
         return np.clip(
-            2.0 * np.pi * np.array([fl, fr, rl, rr]) / self._velocity_limit, -1.0, 1.0
+            2.0 * np.pi * np.array([fl, fr, rl, rr]) / env.unwrapped._velocity_limit,
+            -1.0,
+            1.0,
         )
 
     def agent_action(self, cfg, obs, obs_hist, agent) -> np.ndarray:
@@ -346,7 +361,7 @@ class MujocoBridge(Node):
     def set_debug_vel_data(self, env, action):
         if self._debug_wheel_controller:
             actual = env.data.qvel.flat.copy()[-4:] / (2.0 * np.pi)
-            desired = action * self._velocity_limit / (2.0 * np.pi)
+            desired = action * env.unwrapped._velocity_limit / (2.0 * np.pi)
             diff = desired - actual
             print(f"desired: {[f'{a:.6f}' for a in desired]}")
             print(f"actual : {[f'{v:.6f}' for v in actual]}")
@@ -378,31 +393,40 @@ class MujocoBridge(Node):
         ):
             return (np.array([1.0, 0.0]), [True, False, False, False, False, True])
 
+        cfg = None
+        if self._agent_path != "" and self._multi_env:
+            cfg = OmegaConf.load(f"{self._agent_path}/.hydra/config.yaml")
+            cfg.artifact = f"{self._agent_path}/models/{self._model_name}.pth"
+            cfg.device = self._device
+            if not self._override_limits:
+                self._velocity_limit = cfg.env.velocity_limit
+                self._velocity_ramp_step = cfg.env.velocity_ramp_step
+        self.get_logger().info(f"Using torch device: {self._device}")
+
         env = gym.make(
-            "OrpheusLocomotion-v0",
+            cfg.env.name if cfg is not None else "OrpheusLocomotion-v0",
             goal_sampler=manual_goal_sampler,
             random_terrain_reset=self._random_terrain_reset,
+            velocity_limit=self._velocity_limit,
+            velocity_ramp_step=self._velocity_ramp_step,
             render_mode="human",
         )
-        self._velocity_limit = env.unwrapped._velocity_limit
         observation_space = env.observation_space["observation"]
         obs, _ = env.reset()
         self.set_target_observation(obs)
+        obs_tracker = ObservationTracker(
+            observation_space,
+            cfg.observation_history_len
+            if cfg is not None
+            else self._observation_history,
+            eval_mode=True,
+        )
+        obs_hist = obs_tracker.reset(obs["observation"])
 
-        actor = None
-        cfg = None
-        obs_tracker = None
+        agent = None
         if self._agent_path != "":
-            if self._multi_env:
-                # Multi environment models (DDiffPG, SAC, TD3, DIPO, DiffusionQL, ConsistencyAC, DTDiffPG)
-                cfg = OmegaConf.load(f"{self._agent_path}/.hydra/config.yaml")
-                cfg.artifact = f"{self._agent_path}/models/{self._model_name}.pth"
-                cfg.device = self._device
-                self.get_logger().info(f"Using torch device: {cfg.device}")
-                obs_tracker = ObservationTracker(
-                    observation_space, cfg.observation_history_len
-                )
-                obs_hist = obs_tracker.reset(obs["observation"])
+            if cfg is not None:
+                # Multi environment models (DDiffPG, SAC, TD3, DIPO, DiffusionQL, ConsistencyAC, DTDiffPG, TDIPO)
                 algo_name = cfg.algo.name
                 if "Agent" not in algo_name:
                     algo_name = "Agent" + algo_name
@@ -423,35 +447,30 @@ class MujocoBridge(Node):
                 load_model(agent.actor, "actor", cfg)
                 if cfg.algo.obs_norm:
                     load_model(agent.obs_rms, "obs_rms", cfg)
-                actor = agent.actor
                 if self.is_transformer_policy(cfg):
                     self._actions = deque([], maxlen=cfg.algo.target_horizon_len)
             else:
                 # Single environment SAC model
-                obs_tracker = ObservationTracker(
-                    observation_space, self._observation_history
-                )
-                obs_hist = obs_tracker.reset(obs["observation"])
                 checkpoint = torch.load(
                     f"{self._agent_path}/models/{self._model_name}.pt",
                     weights_only=False,
                 )
-                actor = MLPActorCritic(
+                agent = MLPActorCritic(
                     observation_space,
                     env.action_space,
                     gpt_config=GPTConfig(block_size=self._observation_history),
                 )
-                actor = torch.compile(actor)
-                actor.load_state_dict(checkpoint["ac"])
-                actor.eval()
+                agent = torch.compile(agent)
+                agent.load_state_dict(checkpoint["ac"])
+                agent.eval()
 
         while bool(self._mujoco_running.load()):
-            if actor is not None:
+            if agent is not None:
                 start = time.time_ns()
-                if self._multi_env:
+                if cfg is not None:
                     action = self.agent_action(cfg, obs["observation"], obs_hist, agent)
                 else:
-                    action = actor.act(
+                    action = agent.act(
                         torch.tensor(obs["observation"], dtype=torch.float32),
                         torch.tensor(obs_hist, dtype=torch.float32),
                     )
@@ -465,13 +484,12 @@ class MujocoBridge(Node):
                 if not np.any(obs["desired_goal"]):
                     action = np.zeros_like(action)
             else:
-                action = self.kinematic_action()
+                action = self.kinematic_action(env)
                 action /= 0.655
 
             # print(f"{[f'{a:.6f}' for a in env.data.qacc.flat.copy()[-4:]]}")
             obs, _, _, _, _ = env.step(action)
-            if obs_tracker is not None:
-                obs_hist = obs_tracker.update(obs["observation"])
+            obs_hist = obs_tracker.update(obs["observation"])
             self.set_target_observation(obs)
 
             self.set_imu_data(env)
@@ -482,8 +500,7 @@ class MujocoBridge(Node):
 
             if self._reset_env.load():
                 obs, _ = env.reset()
-                if obs_tracker is not None:
-                    obs_hist = obs_tracker.reset(obs["observation"])
+                obs_hist = obs_tracker.reset(obs["observation"])
                 self.set_target_observation(obs)
                 if cfg is not None and self.is_transformer_policy(cfg):
                     self._target_horizon_len = 0
