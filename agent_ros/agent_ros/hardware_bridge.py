@@ -436,8 +436,6 @@ class HardwareBridge(Node):
         return action.mean(dim=0).cpu().numpy()
 
     def load_agent(self) -> None:
-        torch.set_float32_matmul_precision("high")
-
         cfg = OmegaConf.load(f"{self._agent_path}/.hydra/config.yaml")
         cfg.artifact = f"{self._agent_path}/models/{self._model_name}.pth"
         cfg.device = self._device
