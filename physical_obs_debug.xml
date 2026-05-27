@@ -1,0 +1,287 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<root>
+ <tabbed_widget name="Main Window" parent="main_window">
+  <Tab tab_name="tab2" containers="1">
+   <Container>
+    <DockSplitter orientation="-" sizes="1" count="1">
+     <DockSplitter orientation="|" sizes="0.5;0.5" count="2">
+      <DockSplitter orientation="-" sizes="0.333333;0.333333;0.333333" count="3">
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="-0.019246" left="0.000513" right="123.055415" top="0.124642"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/sensors/xsens_integrated/imu/linear_acceleration/x" color="#ff000c"/>
+         <curve name="/orpheusxr_2/sensors/mujoco/imu/linear_acceleration/x" color="#00ff21"/>
+        </plot>
+       </DockArea>
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="-0.074959" left="0.000513" right="123.055415" top="0.060421"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/sensors/xsens_integrated/imu/linear_acceleration/y" color="#ff0003"/>
+         <curve name="/orpheusxr_2/sensors/mujoco/imu/linear_acceleration/y" color="#00ff2e"/>
+        </plot>
+       </DockArea>
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="9.758705" left="0.000513" right="123.055415" top="9.870106"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/sensors/xsens_integrated/imu/linear_acceleration/z" color="#ff001c"/>
+         <curve name="/orpheusxr_2/sensors/mujoco/imu/linear_acceleration/z" color="#00ff3d"/>
+        </plot>
+       </DockArea>
+      </DockSplitter>
+      <DockSplitter orientation="-" sizes="0.333333;0.333333;0.333333" count="3">
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="-0.008362" left="0.000513" right="123.055415" top="0.009141"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/sensors/xsens_integrated/imu/angular_velocity/x" color="#ff0004"/>
+         <curve name="/orpheusxr_2/sensors/mujoco/imu/angular_velocity/x" color="#00ff0f"/>
+        </plot>
+       </DockArea>
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="-0.006644" left="0.000513" right="123.055415" top="0.009373"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/sensors/xsens_integrated/imu/angular_velocity/y" color="#ff000c"/>
+         <curve name="/orpheusxr_2/sensors/mujoco/imu/angular_velocity/y" color="#00ff12"/>
+        </plot>
+       </DockArea>
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="-0.006788" left="0.000513" right="123.055415" top="0.008308"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/sensors/xsens_integrated/imu/angular_velocity/z" color="#ff0001"/>
+         <curve name="/orpheusxr_2/sensors/mujoco/imu/angular_velocity/z" color="#00ff2c"/>
+        </plot>
+       </DockArea>
+      </DockSplitter>
+     </DockSplitter>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <Tab tab_name="tab2" containers="1">
+   <Container>
+    <DockSplitter orientation="-" sizes="0.333333;0.333333;0.333333" count="3">
+     <DockArea name="...">
+      <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+       <range bottom="-0.001850" left="0.000513" right="123.055415" top="0.000547"/>
+       <limitY/>
+       <curve name="/orpheusxr_1/sensors/xsens_integrated/imu/orientation/roll" color="#ff000f"/>
+       <curve name="/orpheusxr_2/sensors/mujoco/imu/orientation/roll" color="#00ff1e"/>
+      </plot>
+     </DockArea>
+     <DockArea name="...">
+      <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+       <range bottom="-0.008994" left="0.000513" right="123.055415" top="0.000209"/>
+       <limitY/>
+       <curve name="/orpheusxr_1/sensors/xsens_integrated/imu/orientation/pitch" color="#ff0001"/>
+       <curve name="/orpheusxr_2/sensors/mujoco/imu/orientation/pitch" color="#00ff1a"/>
+      </plot>
+     </DockArea>
+     <DockArea name="...">
+      <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+       <range bottom="-0.889617" left="0.000513" right="123.055415" top="0.045980"/>
+       <limitY/>
+       <curve name="/orpheusxr_1/sensors/xsens_integrated/imu/orientation/yaw" color="#ff0700"/>
+       <curve name="/orpheusxr_2/sensors/mujoco/imu/orientation/yaw" color="#00ff2b"/>
+      </plot>
+     </DockArea>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <Tab tab_name="tab2" containers="1">
+   <Container>
+    <DockSplitter orientation="-" sizes="1" count="1">
+     <DockSplitter orientation="|" sizes="0.5;0.5" count="2">
+      <DockSplitter orientation="-" sizes="0.5;0.5" count="2">
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="-0.030214" left="0.000022" right="123.036386" top="0.038786"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/chassis/left_side/front_wheel_speed/data" color="#ff0001"/>
+         <curve name="/orpheusxr_2/mujoco/left_side/front_wheel_speed/data" color="#00ff25"/>
+        </plot>
+       </DockArea>
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="-0.034607" left="0.000022" right="123.036386" top="0.038893"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/chassis/left_side/rear_wheel_speed/data" color="#ff000b"/>
+         <curve name="/orpheusxr_2/mujoco/left_side/rear_wheel_speed/data" color="#00ff15"/>
+        </plot>
+       </DockArea>
+      </DockSplitter>
+      <DockSplitter orientation="-" sizes="0.5;0.5" count="2">
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="-0.029940" left="0.000022" right="123.036386" top="0.027560"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/chassis/right_side/front_wheel_speed/data" color="#ff0f00"/>
+         <curve name="/orpheusxr_2/mujoco/right_side/front_wheel_speed/data" color="#00ff2c"/>
+        </plot>
+       </DockArea>
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="-0.030048" left="0.000022" right="123.036386" top="0.031952"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/chassis/right_side/rear_wheel_speed/data" color="#ff000b"/>
+         <curve name="/orpheusxr_2/mujoco/right_side/rear_wheel_speed/data" color="#00ff12"/>
+        </plot>
+       </DockArea>
+      </DockSplitter>
+     </DockSplitter>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <Tab tab_name="tab2" containers="1">
+   <Container>
+    <DockSplitter orientation="-" sizes="0.5;0.5" count="2">
+     <DockSplitter orientation="|" sizes="0.5;0.5" count="2">
+      <DockArea name="...">
+       <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+        <range bottom="-0.002657" left="0.000000" right="123.036409" top="0.002626"/>
+        <limitY/>
+        <curve name="/orpheusxr_1/chassis/left_side/front_wheel_current/data" color="#ff002d">
+         <transform alias="/orpheusxr_1/chassis/left_side/front_wheel_current/data[Scale/Offset]" name="Scale/Offset">
+          <options value_scale="0.00625" time_offset="0.0" value_offset="0.0"/>
+         </transform>
+        </curve>
+        <curve name="/orpheusxr_2/mujoco/left_side/front_wheel_torque/data" color="#00ff21"/>
+       </plot>
+      </DockArea>
+      <DockArea name="...">
+       <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+        <range bottom="-0.003460" left="0.017576" right="123.036420" top="0.002748"/>
+        <limitY/>
+        <curve name="/orpheusxr_1/chassis/right_side/front_wheel_current/data" color="#ff0021">
+         <transform alias="/orpheusxr_1/chassis/right_side/front_wheel_current/data[Scale/Offset]" name="Scale/Offset">
+          <options value_scale="0.00625" time_offset="0.0" value_offset="0.0"/>
+         </transform>
+        </curve>
+        <curve name="/orpheusxr_2/mujoco/right_side/front_wheel_torque/data" color="#00ff2c"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+     <DockSplitter orientation="|" sizes="0.5;0.5" count="2">
+      <DockArea name="...">
+       <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+        <range bottom="-0.001888" left="0.000031" right="123.036415" top="0.002315"/>
+        <limitY/>
+        <curve name="/orpheusxr_1/chassis/left_side/rear_wheel_current/data" color="#ff0001">
+         <transform alias="/orpheusxr_1/chassis/left_side/rear_wheel_current/data[Scale/Offset]" name="Scale/Offset">
+          <options value_scale="0.00625" time_offset="0.0" value_offset="0.0"/>
+         </transform>
+        </curve>
+        <curve name="/orpheusxr_2/mujoco/left_side/rear_wheel_torque/data" color="#00ff15"/>
+       </plot>
+      </DockArea>
+      <DockArea name="...">
+       <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+        <range bottom="-0.001860" left="0.017626" right="123.036427" top="0.001985"/>
+        <limitY/>
+        <curve name="/orpheusxr_1/chassis/right_side/rear_wheel_current/data" color="#ff0012">
+         <transform alias="/orpheusxr_1/chassis/right_side/rear_wheel_current/data[Scale/Offset]" name="Scale/Offset">
+          <options value_scale="0.00625" time_offset="0.0" value_offset="0.0"/>
+         </transform>
+        </curve>
+        <curve name="/orpheusxr_2/mujoco/right_side/rear_wheel_torque/data" color="#00ff15"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <Tab tab_name="tab3" containers="1">
+   <Container>
+    <DockSplitter orientation="-" sizes="1" count="1">
+     <DockSplitter orientation="|" sizes="0.5;0.5" count="2">
+      <DockSplitter orientation="-" sizes="0.5;0.5" count="2">
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="-0.100000" left="0.017344" right="123.016334" top="0.100000"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/chassis/left_side/front_wheel_target_speed/data" color="#ff0029"/>
+         <curve name="/orpheusxr_2/mujoco/left_side/front_wheel_target_speed/data" color="#00ff52"/>
+        </plot>
+       </DockArea>
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="-0.100000" left="0.017344" right="123.016334" top="0.100000"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/chassis/left_side/rear_wheel_target_speed/data" color="#ff0001"/>
+         <curve name="/orpheusxr_2/mujoco/left_side/rear_wheel_target_speed/data" color="#00ff38"/>
+        </plot>
+       </DockArea>
+      </DockSplitter>
+      <DockSplitter orientation="-" sizes="0.5;0.5" count="2">
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="-0.100000" left="0.017344" right="123.016334" top="0.100000"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/chassis/right_side/front_wheel_target_speed/data" color="#ff0000"/>
+         <curve name="/orpheusxr_2/mujoco/right_side/front_wheel_target_speed/data" color="#00ff13"/>
+        </plot>
+       </DockArea>
+       <DockArea name="...">
+        <plot line_width="1.0" mode="TimeSeries" flip_y="false" flip_x="false">
+         <range bottom="-0.100000" left="0.017344" right="123.016334" top="0.100000"/>
+         <limitY/>
+         <curve name="/orpheusxr_1/chassis/right_side/rear_wheel_target_speed/data" color="#ff000b"/>
+         <curve name="/orpheusxr_2/mujoco/right_side/rear_wheel_target_speed/data" color="#00ff1c"/>
+        </plot>
+       </DockArea>
+      </DockSplitter>
+     </DockSplitter>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <currentTabIndex index="4"/>
+ </tabbed_widget>
+ <use_relative_time_offset enabled="1"/>
+ <!-- - - - - - - - - - - - - - - -->
+ <!-- - - - - - - - - - - - - - - -->
+ <Plugins>
+  <plugin ID="DataLoad CSV">
+   <parameters time_axis="" delimiter="0"/>
+  </plugin>
+  <plugin ID="DataLoad MCAP"/>
+  <plugin ID="DataLoad ROS2 bags">
+   <use_header_stamp value="false"/>
+   <discard_large_arrays value="true"/>
+   <max_array_size value="100"/>
+   <boolean_strings_to_number value="true"/>
+   <remove_suffix_from_strings value="true"/>
+   <selected_topics value=""/>
+  </plugin>
+  <plugin ID="DataLoad ULog"/>
+  <plugin ID="ROS2 Topic Subscriber">
+   <use_header_stamp value="false"/>
+   <discard_large_arrays value="true"/>
+   <max_array_size value="100"/>
+   <boolean_strings_to_number value="true"/>
+   <remove_suffix_from_strings value="true"/>
+   <selected_topics value="/orpheusxr_1/chassis/agent/action;/orpheusxr_1/chassis/joint_states;/orpheusxr_1/chassis/left_side/front_wheel_current;/orpheusxr_1/chassis/left_side/front_wheel_speed;/orpheusxr_1/chassis/left_side/front_wheel_target_speed;/orpheusxr_1/chassis/left_side/rear_wheel_current;/orpheusxr_1/chassis/left_side/rear_wheel_speed;/orpheusxr_1/chassis/left_side/rear_wheel_target_speed;/orpheusxr_1/chassis/odometry;/orpheusxr_1/chassis/right_side/front_wheel_current;/orpheusxr_1/chassis/right_side/front_wheel_speed;/orpheusxr_1/chassis/right_side/front_wheel_target_speed;/orpheusxr_1/chassis/right_side/rear_wheel_current;/orpheusxr_1/chassis/right_side/rear_wheel_speed;/orpheusxr_1/chassis/right_side/rear_wheel_target_speed;/orpheusxr_1/localization/ekf/odometry/global;/orpheusxr_1/localization/ekf/odometry/local;/orpheusxr_1/sensors/xsens_integrated/imu;/orpheusxr_2/mujoco/left_side/front_wheel_speed;/orpheusxr_2/mujoco/left_side/front_wheel_target_speed;/orpheusxr_2/mujoco/left_side/front_wheel_torque;/orpheusxr_2/mujoco/left_side/rear_wheel_speed;/orpheusxr_2/mujoco/left_side/rear_wheel_target_speed;/orpheusxr_2/mujoco/left_side/rear_wheel_torque;/orpheusxr_2/mujoco/right_side/front_wheel_speed;/orpheusxr_2/mujoco/right_side/front_wheel_target_speed;/orpheusxr_2/mujoco/right_side/front_wheel_torque;/orpheusxr_2/mujoco/right_side/rear_wheel_speed;/orpheusxr_2/mujoco/right_side/rear_wheel_target_speed;/orpheusxr_2/mujoco/right_side/rear_wheel_torque;/orpheusxr_2/sensors/mujoco/imu"/>
+  </plugin>
+  <plugin ID="UDP Server"/>
+  <plugin ID="WebSocket Server"/>
+  <plugin ID="ZMQ Subscriber"/>
+  <plugin ID="Fast Fourier Transform"/>
+  <plugin ID="Quaternion to RPY"/>
+  <plugin ID="Reactive Script Editor">
+   <library code="--[[ Helper function to create a series from arrays&#xa;&#xa; new_series: a series previously created with ScatterXY.new(name)&#xa; prefix:     prefix of the timeseries, before the index of the array&#xa; suffix_X:   suffix to complete the name of the series containing the X value. If [nil], use the index of the array.&#xa; suffix_Y:   suffix to complete the name of the series containing the Y value&#xa; timestamp:   usually the tracker_time variable&#xa;              &#xa; Example:&#xa; &#xa; Assuming we have multiple series in the form:&#xa; &#xa;   /trajectory/node.{X}/position/x&#xa;   /trajectory/node.{X}/position/y&#xa;   &#xa; where {N} is the index of the array (integer). We can create a reactive series from the array with:&#xa; &#xa;   new_series = ScatterXY.new(&quot;my_trajectory&quot;) &#xa;   CreateSeriesFromArray( new_series, &quot;/trajectory/node&quot;, &quot;position/x&quot;, &quot;position/y&quot;, tracker_time );&#xa;--]]&#xa;&#xa;function CreateSeriesFromArray( new_series, prefix, suffix_X, suffix_Y, timestamp )&#xa;  &#xa;  --- clear previous values&#xa;  new_series:clear()&#xa;  &#xa;  --- Append points to new_series&#xa;  index = 0&#xa;  while(true) do&#xa;&#xa;    x = index;&#xa;    -- if not nil, get the X coordinate from a series&#xa;    if suffix_X ~= nil then &#xa;      series_x = TimeseriesView.find( string.format( &quot;%s.%d/%s&quot;, prefix, index, suffix_X) )&#xa;      if series_x == nil then break end&#xa;      x = series_x:atTime(timestamp)&#x9; &#xa;    end&#xa;    &#xa;    series_y = TimeseriesView.find( string.format( &quot;%s.%d/%s&quot;, prefix, index, suffix_Y) )&#xa;    if series_y == nil then break end &#xa;    y = series_y:atTime(timestamp)&#xa;    &#xa;    new_series:push_back(x,y)&#xa;    index = index+1&#xa;  end&#xa;end&#xa;&#xa;--[[ Similar to the built-in function GetSeriesNames(), but select only the names with a give prefix. --]]&#xa;&#xa;function GetSeriesNamesByPrefix(prefix)&#xa;  -- GetSeriesNames(9 is a built-in function&#xa;  all_names = GetSeriesNames()&#xa;  filtered_names = {}&#xa;  for i, name in ipairs(all_names)  do&#xa;    -- check the prefix&#xa;    if name:find(prefix, 1, #prefix) then&#xa;      table.insert(filtered_names, name);&#xa;    end&#xa;  end&#xa;  return filtered_names&#xa;end&#xa;&#xa;--[[ Modify an existing series, applying offsets to all their X and Y values&#xa;&#xa; series: an existing timeseries, obtained with TimeseriesView.find(name)&#xa; delta_x: offset to apply to each x value&#xa; delta_y: offset to apply to each y value &#xa;  &#xa;--]]&#xa;&#xa;function ApplyOffsetInPlace(series, delta_x, delta_y)&#xa;  -- use C++ indices, not Lua indices&#xa;  for index=0, series:size()-1 do&#xa;    x,y = series:at(index)&#xa;    series:set(index, x + delta_x, y + delta_y)&#xa;  end&#xa;end&#xa;"/>
+   <scripts/>
+  </plugin>
+  <plugin ID="CSV Exporter"/>
+  <plugin ID="ROS2 Topic Re-Publisher"/>
+ </Plugins>
+ <!-- - - - - - - - - - - - - - - -->
+ <previouslyLoaded_Datafiles/>
+ <previouslyLoaded_Streamer name="ROS2 Topic Subscriber"/>
+ <!-- - - - - - - - - - - - - - - -->
+ <customMathEquations/>
+ <snippets/>
+ <!-- - - - - - - - - - - - - - - -->
+</root>
+

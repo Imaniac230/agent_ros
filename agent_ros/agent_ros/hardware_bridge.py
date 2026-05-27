@@ -143,10 +143,10 @@ class HardwareBridge(Node):
 
         self._inference_max: int = 0
 
-        # FIXME(effort): Value was roughly estimated experimentally, decide at which stage is the conversion
-        # actually going to be made (wrapper?,kinematics?,here?) and what actual units/values we're going
-        # to use (current?, torque?).
-        self._effort_current_max_inv: float = 1 / 20
+        # FIXME(effort): Scaling value was roughly estimated experimentally to match the ctrl-limited data from simulation.
+        # decide at which stage is the conversion actually going to be made (wrapper?,kinematics?,here?),
+        # and what actual units/values we're going to use (current?, torque?).
+        self._effort_current_max_inv: float = 1 / 160
 
         self._initialized: bool = False
         self._joint_states_initialized: bool = False

@@ -21,6 +21,9 @@ from ddiffpg.algo import alg_name_to_path
 import diffusion_controller
 from diffusion_controller.utils.model_util import load_model
 from diffusion_controller.wrappers.env_wrapper import EnvWrapper
+from diffusion_controller.env.locomotion.goal_reaching_env import (
+    differential_goal_sampler,
+)
 
 from spinningup_rl.sac import MLPActorCritic, ReplayBuffer
 from spinningup_rl.gpt2 import GPTConfig
@@ -98,11 +101,17 @@ class MujocoBridge(Node):
         self._mj_imu_lock = Lock()
         self._mj_imu = Imu()
 
-        self._controller_debug_lock = Lock()
+        self._mj_wheels_lock = Lock()
         self._mj_fl_spd = Float32()
         self._mj_fr_spd = Float32()
         self._mj_rl_spd = Float32()
         self._mj_rr_spd = Float32()
+        self._mj_fl_trq = Float32()
+        self._mj_fr_trq = Float32()
+        self._mj_rl_trq = Float32()
+        self._mj_rr_trq = Float32()
+
+        self._controller_debug_lock = Lock()
         self._target_fl_spd = Float32()
         self._target_fr_spd = Float32()
         self._target_rl_spd = Float32()
@@ -158,6 +167,7 @@ class MujocoBridge(Node):
         self.mj_imu_publisher = self.create_publisher(Imu, "sensors/mujoco/imu", 10)
         self.mj_imu_timer = self.create_timer(0.0025, self.mj_imu_callback)
 
+        self.get_logger().info("Initializing wheels publishers from MuJoCo data.")
         self.mj_fl_spd_publisher = self.create_publisher(
             Float32, "mujoco/left_side/front_wheel_speed", 10
         )
@@ -170,6 +180,20 @@ class MujocoBridge(Node):
         self.mj_rr_spd_publisher = self.create_publisher(
             Float32, "mujoco/right_side/rear_wheel_speed", 10
         )
+        self.mj_fl_trq_publisher = self.create_publisher(
+            Float32, "mujoco/left_side/front_wheel_torque", 10
+        )
+        self.mj_fr_trq_publisher = self.create_publisher(
+            Float32, "mujoco/right_side/front_wheel_torque", 10
+        )
+        self.mj_rl_trq_publisher = self.create_publisher(
+            Float32, "mujoco/left_side/rear_wheel_torque", 10
+        )
+        self.mj_rr_trq_publisher = self.create_publisher(
+            Float32, "mujoco/right_side/rear_wheel_torque", 10
+        )
+        self.mj_wheels_timer = self.create_timer(0.05, self.mj_wheels_callback)
+
         self.target_fl_spd_publisher = self.create_publisher(
             Float32, "mujoco/left_side/front_wheel_target_speed", 10
         )
@@ -246,13 +270,20 @@ class MujocoBridge(Node):
         with self._mj_imu_lock:
             self.mj_imu_publisher.publish(self._mj_imu)
 
+    def mj_wheels_callback(self):
+        with self._mj_wheels_lock:
+            self.mj_fl_spd_publisher.publish(self._mj_fl_spd)
+            self.mj_fr_spd_publisher.publish(self._mj_fr_spd)
+            self.mj_rl_spd_publisher.publish(self._mj_rl_spd)
+            self.mj_rr_spd_publisher.publish(self._mj_rr_spd)
+            self.mj_fl_trq_publisher.publish(self._mj_fl_trq)
+            self.mj_fr_trq_publisher.publish(self._mj_fr_trq)
+            self.mj_rl_trq_publisher.publish(self._mj_rl_trq)
+            self.mj_rr_trq_publisher.publish(self._mj_rr_trq)
+
     def controller_debug_callback(self):
         if self._debug_wheel_controller:
             with self._controller_debug_lock:
-                self.mj_fl_spd_publisher.publish(self._mj_fl_spd)
-                self.mj_fr_spd_publisher.publish(self._mj_fr_spd)
-                self.mj_rl_spd_publisher.publish(self._mj_rl_spd)
-                self.mj_rr_spd_publisher.publish(self._mj_rr_spd)
                 self.target_fl_spd_publisher.publish(self._target_fl_spd)
                 self.target_fr_spd_publisher.publish(self._target_fr_spd)
                 self.target_rl_spd_publisher.publish(self._target_rl_spd)
@@ -333,18 +364,17 @@ class MujocoBridge(Node):
         velocity = env.unwrapped.data.qvel.flat.copy()[3:-4]
         # velocity = env.unwrapped.data.cvel.copy()[1][:3]
 
-        # clamped ctrlrange before gearing
-        # torque = self.data.actuator_force.flat.copy()
-        # full after gearing
-        # torque = self.data.qfrc_actuator.flat.copy()
-        # exclude torques of base
-        # torque = torque[6:]
-
         # without gravity (and other external forces?)
         # acceleration = env.unwrapped.data.qacc.flat.copy()[:3]
         # including gravity (and other external forces?)
         acceleration = env.unwrapped.data.cacc.copy()[1][-3:]
         acceleration = env.unwrapped.base_transform[0:3, 0:3].T @ acceleration
+
+        # overwrite raw mujoco data with noised observations
+        # obs = env.unwrapped._get_obs(np.zeros(4))["observation"]
+        # position = obs[0:2]
+        # velocity = obs[2:5]
+        # acceleration = obs[13:16]
 
         with self._mj_imu_lock:
             self._mj_imu.orientation.w = position[0]
@@ -358,19 +388,40 @@ class MujocoBridge(Node):
             self._mj_imu.linear_acceleration.y = acceleration[1]
             self._mj_imu.linear_acceleration.z = acceleration[2]
 
+    def set_wheels_data(self, env):
+        speed = env.unwrapped.data.qvel.flat.copy()[-4:] / (2.0 * np.pi)
+
+        # clamped ctrlrange before gearing
+        torque = env.unwrapped.data.actuator_force.flat.copy()
+        # full after gearing
+        # torque = self.data.qfrc_actuator.flat.copy()
+        # exclude torques of base
+        # torque = torque[6:]
+
+        # overwrite raw mujoco data with noised observations
+        # obs = env.unwrapped._get_obs(np.zeros(4))["observation"]
+        # speed = obs[5:9] / (2.0 * np.pi)
+        # torque = obs[9:13]
+
+        with self._mj_wheels_lock:
+            self._mj_fl_spd.data = speed[0]
+            self._mj_fr_spd.data = speed[1]
+            self._mj_rl_spd.data = speed[2]
+            self._mj_rr_spd.data = speed[3]
+            self._mj_fl_trq.data = torque[0]
+            self._mj_fr_trq.data = torque[1]
+            self._mj_rl_trq.data = torque[2]
+            self._mj_rr_trq.data = torque[3]
+
     def set_debug_vel_data(self, env, action):
         if self._debug_wheel_controller:
-            actual = env.data.qvel.flat.copy()[-4:] / (2.0 * np.pi)
+            actual = env.unwrapped.data.qvel.flat.copy()[-4:] / (2.0 * np.pi)
             desired = action * env.unwrapped._velocity_limit / (2.0 * np.pi)
             diff = desired - actual
             print(f"desired: {[f'{a:.6f}' for a in desired]}")
             print(f"actual : {[f'{v:.6f}' for v in actual]}")
             print(f"diff   : {[f'{d:.6f}' for d in diff]}")
             with self._controller_debug_lock:
-                self._mj_fl_spd.data = actual[0]
-                self._mj_fr_spd.data = actual[1]
-                self._mj_rl_spd.data = actual[2]
-                self._mj_rr_spd.data = actual[3]
                 self._target_fl_spd.data = desired[0]
                 self._target_fr_spd.data = desired[1]
                 self._target_rl_spd.data = desired[2]
@@ -387,7 +438,10 @@ class MujocoBridge(Node):
 
     def run_mujoco(self):
         def manual_goal_sampler(
-            np_random=None, max_linear: float = 1.0, max_angular: float = 2.0
+            np_random=None,
+            max_linear: float = 1.0,
+            max_angular: float = 2.0,
+            lower_bound: float = 0.1,
         ):
             return (np.array([1.0, 0.0]), [True, False, False, False, False, True])
 
@@ -407,6 +461,10 @@ class MujocoBridge(Node):
             random_terrain_reset=self._random_terrain_reset,
             velocity_limit=self._velocity_limit,
             velocity_ramp_step=self._velocity_ramp_step,
+            random_model_init=False,
+            obs_add_random_noise=cfg.env.obs_add_random_noise
+            if cfg is not None
+            else False,
             render_mode="human",
         )
         observation_space = env.observation_space["observation"]
@@ -484,7 +542,9 @@ class MujocoBridge(Node):
                     action = np.zeros_like(action)
             else:
                 action = self.kinematic_action(env)
-                action /= 0.655
+                # NOTE: Scale-up the kinematic action to compensate for the wheel skid losses.
+                # This would be implicitly learned by the agent.
+                # action /= 0.655
 
             # print(f"{[f'{a:.6f}' for a in env.data.qacc.flat.copy()[-4:]]}")
             obs, _, _, _, _ = env.step(action)
@@ -492,6 +552,7 @@ class MujocoBridge(Node):
             self.set_target_observation(obs)
 
             self.set_imu_data(env)
+            self.set_wheels_data(env)
 
             self.set_debug_vel_data(env, action)
 
@@ -503,6 +564,15 @@ class MujocoBridge(Node):
                 self.set_target_observation(obs)
                 if cfg is not None and self.is_transformer_policy(cfg):
                     self._target_horizon_len = 0
+
+                # if agent is not None
+                #     agent.env.env.call("set_target_goal")
+                #     goals = np.stack(agent.env.env.call("goal"))
+                #     print(f"min linear:  {goals[np.abs(goals[:, 0]).argmin()]}")
+                #     print(f"min angular: {goals[np.abs(goals[:, 1]).argmin()]}")
+                #     print(
+                #         f"below bound: {goals[(np.abs(goals) < 0.1).any(axis=1)].shape[0]}"
+                #     )
 
             # position_q = env.unwrapped.data.qpos.flat.copy()[:-4]
             # position_x = np.concatenate(
