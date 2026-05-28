@@ -73,14 +73,23 @@ class HardwareBridge(Node):
             .get_parameter_value()
             .double_value
         )
+        self.declare_parameter("action_ema_beta", 0.3)
+        self._action_ema_beta: float = (
+            self.get_parameter("action_ema_beta").get_parameter_value().double_value
+        )
         self.declare_parameter("log_inference_time", False)
         self._log_inference_time: bool = (
             self.get_parameter("log_inference_time").get_parameter_value().bool_value
         )
+        self.declare_parameter("override_action_ema", False)
+        self._override_action_ema: bool = (
+            self.get_parameter("override_action_ema").get_parameter_value().bool_value
+        )
 
         self.get_logger().info(
             f"Configured params:\n\tagent: '{self._agent_path}/models/{self._model_name}.pth', inference device: {self._device}, "
-            f"max wheel speed: {self._max_wheel_rps} RPS, wheel names: {self._wheel_names}, action period: {self._action_period} s"
+            f"max wheel speed: {self._max_wheel_rps} RPS, wheel names: {self._wheel_names}, action period: {self._action_period} s, "
+            f"action EMA beta override: {self._action_ema_beta if self._override_action_ema else None}"
         )
 
         # TODO(multithreadding): do we need to explicitly mutex data shared between groups or is this guaranteed implicitly?
@@ -453,8 +462,8 @@ class HardwareBridge(Node):
         )
         self.action_ema = EMA(
             dummy_env.action_space,
-            cfg.action_ema_beta,
-            horizon_steps=cfg.observation_history_len,
+            self._action_ema_beta if self._override_action_ema else cfg.action_ema_beta,
+            horizon_steps=2 * cfg.observation_history_len,
         )
 
         algo_name = cfg.algo.name

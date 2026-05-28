@@ -51,7 +51,7 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
             {"agent_path": agent_path},
             {"model_name": agent_model_name},
             {"device": device},
-            {"max_wheel_rps": 0.5},
+            {"max_wheel_rps": 1.0},
             {
                 "wheel_names": [
                     front_left_wheel_name,
@@ -61,7 +61,9 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
                 ]
             },
             {"action_period_seconds": 0.1},
-            {"log_inference_time": True},
+            {"action_ema_beta": 0.3},
+            {"log_inference_time": False},
+            {"override_action_ema": False},
         ],
         remappings=[
             ("imu", ["/"] + indexed_robot_name + ["/sensors/xsens_integrated/imu"]),
