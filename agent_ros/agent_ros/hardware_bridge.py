@@ -28,6 +28,7 @@ from ddiffpg.algo import alg_name_to_path
 
 import diffusion_controller
 from diffusion_controller.utils.model_util import load_model
+from diffusion_controller.utils.action_util import EMA
 from diffusion_controller.wrappers.env_wrapper import EnvWrapper
 
 
@@ -299,6 +300,7 @@ class HardwareBridge(Node):
                 self.obs_tracker.reset(
                     obs["observation"] if obs_valid else np.zeros(self.agent.obs_dim)
                 )
+            self.action_ema.reset()
             if self.is_transformer_policy():
                 self._target_horizon_len = 0
 
@@ -330,6 +332,7 @@ class HardwareBridge(Node):
                 )
             else:
                 action = self.agent_action(obs["observation"], obs_hist)
+            action = self.action_ema.update(action)
         else:
             action = np.zeros_like(self._last_action)
 
@@ -442,10 +445,16 @@ class HardwareBridge(Node):
         self.get_logger().info(f"Using torch device: {cfg.device}")
 
         # TODO(simulation): we should decouple the actual hardware deployment from simulation dependencies
+        dummy_env = gym.make(cfg.env.name)
         self.obs_tracker = ObservationTracker(
-            gym.make(cfg.env.name).observation_space["observation"],
+            dummy_env.observation_space["observation"],
             cfg.observation_history_len,
             eval_mode=True,
+        )
+        self.action_ema = EMA(
+            dummy_env.action_space,
+            cfg.action_ema_beta,
+            horizon_steps=cfg.observation_history_len,
         )
 
         algo_name = cfg.algo.name
@@ -457,6 +466,7 @@ class HardwareBridge(Node):
             env=EnvWrapper(
                 gym.make_vec(cfg.env.name, render_mode="rgb_array"),
                 observation_history_len=cfg.observation_history_len,
+                action_ema_beta=cfg.action_ema_beta,
                 use_observation_history=cfg.use_obs_history,
                 eval_mode=True,
                 device=cfg.device,

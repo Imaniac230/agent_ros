@@ -20,6 +20,7 @@ from ddiffpg.algo import alg_name_to_path
 
 import diffusion_controller
 from diffusion_controller.utils.model_util import load_model
+from diffusion_controller.utils.action_util import EMA
 from diffusion_controller.wrappers.env_wrapper import EnvWrapper
 from diffusion_controller.env.locomotion.goal_reaching_env import (
     differential_goal_sampler,
@@ -464,7 +465,7 @@ class MujocoBridge(Node):
             random_model_init=False,
             obs_add_random_noise=cfg.env.obs_add_random_noise
             if cfg is not None
-            else False,
+            else True,
             render_mode="human",
         )
         observation_space = env.observation_space["observation"]
@@ -478,6 +479,13 @@ class MujocoBridge(Node):
             eval_mode=True,
         )
         obs_hist = obs_tracker.reset(obs["observation"])
+        action_ema = EMA(
+            env.action_space,
+            cfg.action_ema_beta if cfg is not None else 0,
+            horizon_steps=cfg.observation_history_len
+            if cfg is not None
+            else self._observation_history,
+        )
 
         agent = None
         if self._agent_path != "":
@@ -494,6 +502,7 @@ class MujocoBridge(Node):
                     env=EnvWrapper(
                         gym.make_vec(cfg.env.name, render_mode="rgb_array"),
                         observation_history_len=cfg.observation_history_len,
+                        action_ema_beta=cfg.action_ema_beta,
                         use_observation_history=cfg.use_obs_history,
                         eval_mode=True,
                         device=cfg.device,
@@ -545,6 +554,7 @@ class MujocoBridge(Node):
                 # NOTE: Scale-up the kinematic action to compensate for the wheel skid losses.
                 # This would be implicitly learned by the agent.
                 # action /= 0.655
+            action = action_ema.update(action)
 
             # print(f"{[f'{a:.6f}' for a in env.data.qacc.flat.copy()[-4:]]}")
             obs, _, _, _, _ = env.step(action)
@@ -561,6 +571,7 @@ class MujocoBridge(Node):
             if self._reset_env.load():
                 obs, _ = env.reset()
                 obs_hist = obs_tracker.reset(obs["observation"])
+                action_ema.reset()
                 self.set_target_observation(obs)
                 if cfg is not None and self.is_transformer_policy(cfg):
                     self._target_horizon_len = 0
