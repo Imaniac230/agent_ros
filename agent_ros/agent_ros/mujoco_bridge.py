@@ -76,6 +76,10 @@ class MujocoBridge(Node):
             .get_parameter_value()
             .bool_value
         )
+        self.declare_parameter("override_action_ema", False)
+        self._override_action_ema: bool = (
+            self.get_parameter("override_action_ema").get_parameter_value().bool_value
+        )
         self.declare_parameter("velocity_limit", 3.0 * 2.0 * np.pi)
         self._velocity_limit: float = (
             self.get_parameter("velocity_limit").get_parameter_value().double_value
@@ -83,6 +87,10 @@ class MujocoBridge(Node):
         self.declare_parameter("velocity_ramp_step", 5.0 * 2.0 * np.pi)
         self._velocity_ramp_step: float = (
             self.get_parameter("velocity_ramp_step").get_parameter_value().double_value
+        )
+        self.declare_parameter("action_ema_beta", 0.3)
+        self._action_ema_beta: float = (
+            self.get_parameter("action_ema_beta").get_parameter_value().double_value
         )
 
         self._fl_lock = Lock()
@@ -454,6 +462,8 @@ class MujocoBridge(Node):
             if not self._override_limits:
                 self._velocity_limit = cfg.env.velocity_limit
                 self._velocity_ramp_step = cfg.env.velocity_ramp_step
+            if not self._override_action_ema:
+                self._action_ema_beta = cfg.action_ema_beta
         self.get_logger().info(f"Using torch device: {self._device}")
 
         env = gym.make(
@@ -481,8 +491,8 @@ class MujocoBridge(Node):
         obs_hist = obs_tracker.reset(obs["observation"])
         action_ema = EMA(
             env.action_space,
-            cfg.action_ema_beta if cfg is not None else 0,
-            horizon_steps=cfg.observation_history_len
+            self._action_ema_beta,
+            horizon_steps=2 * cfg.observation_history_len
             if cfg is not None
             else self._observation_history,
         )
