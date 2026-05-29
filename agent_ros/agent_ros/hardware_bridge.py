@@ -344,6 +344,8 @@ class HardwareBridge(Node):
             action = self.action_ema.update(action)
         else:
             action = np.zeros_like(self._last_action)
+            if self.is_transformer_policy():
+                self._target_horizon_len = 0
 
         self._last_action = action
 
