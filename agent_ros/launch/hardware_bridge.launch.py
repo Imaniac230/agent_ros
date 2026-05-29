@@ -51,7 +51,7 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
             {"agent_path": agent_path},
             {"model_name": agent_model_name},
             {"device": device},
-            {"max_wheel_rps": 1.0},
+            {"max_wheel_rps": 3.0},
             {
                 "wheel_names": [
                     front_left_wheel_name,
@@ -60,8 +60,8 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
                     rear_right_wheel_name,
                 ]
             },
-            {"action_period_seconds": 0.1},
-            {"action_ema_beta": 0.3},
+            {"action_period_seconds": 0.05},
+            {"action_ema_beta": 0.7},
             {"log_inference_time": False},
             {"override_action_ema": True},
         ],
