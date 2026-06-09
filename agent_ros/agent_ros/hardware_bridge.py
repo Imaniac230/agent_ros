@@ -85,11 +85,18 @@ class HardwareBridge(Node):
         self._override_action_ema: bool = (
             self.get_parameter("override_action_ema").get_parameter_value().bool_value
         )
+        self.declare_parameter("use_learned_mode_embedding", False)
+        self._use_learned_mode_embedding: bool = (
+            self.get_parameter("use_learned_mode_embedding")
+            .get_parameter_value()
+            .bool_value
+        )
 
         self.get_logger().info(
             f"Configured params:\n\tagent: '{self._agent_path}/models/{self._model_name}.pth', inference device: {self._device}, "
             f"max wheel speed: {self._max_wheel_rps} RPS, wheel names: {self._wheel_names}, action period: {self._action_period} s, "
-            f"action EMA beta override: {self._action_ema_beta if self._override_action_ema else None}"
+            f"action EMA beta override: {self._action_ema_beta if self._override_action_ema else None}, "
+            f"learned mode embedding: {self._use_learned_mode_embedding}"
         )
 
         # TODO(multithreadding): do we need to explicitly mutex data shared between groups or is this guaranteed implicitly?
@@ -425,7 +432,10 @@ class HardwareBridge(Node):
         if self.is_multimodal_policy():
             obs = add_embedding(
                 obs,
-                torch.zeros(
+                self.agent.embedder(obs).squeeze()
+                if self.agent.cfg.algo.use_embedding
+                and self._use_learned_mode_embedding
+                else torch.zeros(
                     self.agent.cfg.algo.embedding_dim, device=self.agent.cfg.device
                 ),
             )
@@ -487,6 +497,8 @@ class HardwareBridge(Node):
         load_model(self.agent.actor, "actor", cfg)
         if cfg.algo.obs_norm:
             load_model(self.agent.obs_rms, "obs_rms", cfg)
+        if self.is_multimodal_policy() and cfg.algo.use_embedding:
+            load_model(self.agent.embedder, "embedder", cfg)
 
         self._speed_limit: float = cfg.env.velocity_limit / (2.0 * np.pi)
         # NOTE: Additional helpers for transformer policies, we are working only with

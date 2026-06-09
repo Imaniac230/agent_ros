@@ -64,6 +64,7 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
             {"action_ema_beta": 0.7},
             {"log_inference_time": False},
             {"override_action_ema": True},
+            {"use_learned_mode_embedding": False},
         ],
         remappings=[
             ("imu", ["/"] + indexed_robot_name + ["/sensors/xsens_integrated/imu"]),

@@ -92,6 +92,12 @@ class MujocoBridge(Node):
         self._action_ema_beta: float = (
             self.get_parameter("action_ema_beta").get_parameter_value().double_value
         )
+        self.declare_parameter("use_learned_mode_embedding", False)
+        self._use_learned_mode_embedding: bool = (
+            self.get_parameter("use_learned_mode_embedding")
+            .get_parameter_value()
+            .bool_value
+        )
 
         self._fl_lock = Lock()
         self._front_left_speed: float = 0.0
@@ -336,7 +342,10 @@ class MujocoBridge(Node):
         )
         if self.is_multimodal_policy(cfg):
             obs = add_embedding(
-                obs, torch.zeros(cfg.algo.embedding_dim, device=cfg.device)
+                obs,
+                agent.embedder(obs).squeeze()
+                if cfg.algo.use_embedding and self._use_learned_mode_embedding
+                else torch.zeros(cfg.algo.embedding_dim, device=cfg.device),
             )
         if self.is_transformer_policy(cfg):
             if self._target_horizon_len <= 0:
@@ -522,6 +531,8 @@ class MujocoBridge(Node):
                 load_model(agent.actor, "actor", cfg)
                 if cfg.algo.obs_norm:
                     load_model(agent.obs_rms, "obs_rms", cfg)
+                if self.is_multimodal_policy(cfg) and cfg.algo.use_embedding:
+                    load_model(agent.embedder, "embedder", cfg)
                 if self.is_transformer_policy(cfg):
                     self._actions = deque([], maxlen=cfg.algo.target_horizon_len)
             else:
