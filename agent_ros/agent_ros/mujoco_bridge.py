@@ -472,7 +472,7 @@ class MujocoBridge(Node):
                 self._velocity_limit = cfg.env.velocity_limit
                 self._velocity_ramp_step = cfg.env.velocity_ramp_step
             if not self._override_action_ema:
-                self._action_ema_beta = cfg.action_ema_beta
+                self._action_ema_beta = cfg.eval_action_ema_beta
         self.get_logger().info(f"Using torch device: {self._device}")
 
         env = gym.make(

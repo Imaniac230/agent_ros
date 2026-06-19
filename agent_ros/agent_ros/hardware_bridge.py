@@ -474,7 +474,9 @@ class HardwareBridge(Node):
         )
         self.action_ema = EMA(
             dummy_env.action_space,
-            self._action_ema_beta if self._override_action_ema else cfg.action_ema_beta,
+            self._action_ema_beta
+            if self._override_action_ema
+            else cfg.eval_action_ema_beta,
             horizon_steps=2 * cfg.observation_history_len,
         )
 

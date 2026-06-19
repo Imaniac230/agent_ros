@@ -63,7 +63,7 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
             {"action_period_seconds": 0.05},
             {"action_ema_beta": 0.7},
             {"log_inference_time": False},
-            {"override_action_ema": True},
+            {"override_action_ema": False},
             {"use_learned_mode_embedding": True},
         ],
         remappings=[
