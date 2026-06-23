@@ -468,6 +468,7 @@ class MujocoBridge(Node):
             cfg = OmegaConf.load(f"{self._agent_path}/.hydra/config.yaml")
             cfg.artifact = f"{self._agent_path}/models/{self._model_name}.pth"
             cfg.device = self._device
+            self._observation_history = cfg.observation_history_len
             if not self._override_limits:
                 self._velocity_limit = cfg.env.velocity_limit
                 self._velocity_ramp_step = cfg.env.velocity_ramp_step
@@ -492,18 +493,14 @@ class MujocoBridge(Node):
         self.set_target_observation(obs)
         obs_tracker = ObservationTracker(
             observation_space,
-            cfg.observation_history_len
-            if cfg is not None
-            else self._observation_history,
+            self._observation_history,
             eval_mode=True,
         )
         obs_hist = obs_tracker.reset(obs["observation"])
         action_ema = EMA(
             env.action_space,
             self._action_ema_beta,
-            horizon_steps=2 * cfg.observation_history_len
-            if cfg is not None
-            else self._observation_history,
+            horizon_steps=2 * self._observation_history,
         )
 
         agent = None

@@ -434,7 +434,7 @@ class HardwareBridge(Node):
                 obs,
                 self.agent.embedder(obs).squeeze()
                 if self.agent.cfg.algo.use_embedding
-                and self._use_learned_mode_embedding
+                and self.agent.cfg.eval_use_learned_embedding
                 else torch.zeros(
                     self.agent.cfg.algo.embedding_dim, device=self.agent.cfg.device
                 ),
@@ -463,7 +463,14 @@ class HardwareBridge(Node):
         cfg = OmegaConf.load(f"{self._agent_path}/.hydra/config.yaml")
         cfg.artifact = f"{self._agent_path}/models/{self._model_name}.pth"
         cfg.device = self._device
+        cfg.eval_use_learned_embedding = self._use_learned_mode_embedding
+        if self._override_action_ema:
+            cfg.eval_action_ema_beta = self._action_ema_beta
         self.get_logger().info(f"Using torch device: {cfg.device}")
+        self.get_logger().info(
+            f"Using learned mode embedding: {cfg.eval_use_learned_embedding}"
+        )
+        self.get_logger().info(f"Using action EMA beta: {cfg.eval_action_ema_beta}")
 
         # TODO(simulation): we should decouple the actual hardware deployment from simulation dependencies
         dummy_env = gym.make(cfg.env.name)
@@ -474,9 +481,7 @@ class HardwareBridge(Node):
         )
         self.action_ema = EMA(
             dummy_env.action_space,
-            self._action_ema_beta
-            if self._override_action_ema
-            else cfg.eval_action_ema_beta,
+            cfg.eval_action_ema_beta,
             horizon_steps=2 * cfg.observation_history_len,
         )
 
