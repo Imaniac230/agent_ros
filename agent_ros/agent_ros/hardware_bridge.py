@@ -392,6 +392,11 @@ class HardwareBridge(Node):
         acceleration = self.linear_acceleration
         action = self._last_action
         goal_direction = self.desired_goal - self.achieved_goal
+        goal = (
+            goal_direction
+            if self.agent.cfg.env.use_goal_direction_in_observation
+            else self.desired_goal
+        )
 
         if int(os.getenv("DEBUG", "0")) == 1:
             self.get_logger().info(
@@ -407,7 +412,7 @@ class HardwareBridge(Node):
 
         obs = {
             "observation": np.concatenate(
-                [position, velocity, torque, acceleration, action, goal_direction]
+                [position, velocity, torque, acceleration, action, goal]
             ),
             "achieved_goal": self.achieved_goal,
             "desired_goal": self.desired_goal,

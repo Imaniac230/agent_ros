@@ -367,13 +367,16 @@ class MujocoBridge(Node):
             action = agent.get_actions(obs, obs_hist, sample=False).detach()
         return action.mean(dim=0).cpu().numpy()
 
-    def set_target_observation(self, obs):
+    def set_target_observation(self, obs, cfg):
         with self._cmd_vel_lock:
             obs["desired_goal"] = [
                 self._cmd_vel.linear.x,
                 self._cmd_vel.angular.z,
             ]
-        obs["observation"][-2:] = obs["desired_goal"] - obs["achieved_goal"]
+        if cfg.env.use_goal_direction_in_observation:
+            obs["observation"][-2:] = obs["desired_goal"] - obs["achieved_goal"]
+        else:
+            obs["observation"][-2:] = obs["desired_goal"]
 
     def set_imu_data(self, env):
         position = env.unwrapped.data.qpos.flat.copy()[3:-4]
@@ -490,7 +493,7 @@ class MujocoBridge(Node):
         )
         observation_space = env.observation_space["observation"]
         obs, _ = env.reset()
-        self.set_target_observation(obs)
+        self.set_target_observation(obs, cfg)
         obs_tracker = ObservationTracker(
             observation_space,
             self._observation_history,
@@ -577,7 +580,7 @@ class MujocoBridge(Node):
             # print(f"{[f'{a:.6f}' for a in env.data.qacc.flat.copy()[-4:]]}")
             obs, _, _, _, _ = env.step(action)
             obs_hist = obs_tracker.update(obs["observation"])
-            self.set_target_observation(obs)
+            self.set_target_observation(obs, cfg)
 
             self.set_imu_data(env)
             self.set_wheels_data(env)
@@ -590,7 +593,7 @@ class MujocoBridge(Node):
                 obs, _ = env.reset()
                 obs_hist = obs_tracker.reset(obs["observation"])
                 action_ema.reset()
-                self.set_target_observation(obs)
+                self.set_target_observation(obs, cfg)
                 if cfg is not None and self.is_transformer_policy(cfg):
                     self._target_horizon_len = 0
 
