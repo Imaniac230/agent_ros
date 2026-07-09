@@ -373,7 +373,7 @@ class MujocoBridge(Node):
                 self._cmd_vel.linear.x,
                 self._cmd_vel.angular.z,
             ]
-        if cfg.env.use_goal_direction_in_observation:
+        if cfg is None or cfg.env.use_goal_direction_in_observation:
             obs["observation"][-2:] = obs["desired_goal"] - obs["achieved_goal"]
         else:
             obs["observation"][-2:] = obs["desired_goal"]
