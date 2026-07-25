@@ -17,10 +17,17 @@ from launch.events import Shutdown
 
 from launch_ros.actions import Node
 
+from nav2_common.launch import RewrittenYaml
+
+from ament_index_python.packages import get_package_share_directory
+
 from typing import Optional, List
+import os
 
 
 def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntity]]:
+    # Get the necessary directories
+    navigation_dir = get_package_share_directory("navigation")
     # Create the launch configuration variables
     robot_model = LaunchConfiguration("robot_model")
     robot_name = LaunchConfiguration("robot_name")
@@ -68,10 +75,7 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
         ],
         remappings=[
             ("imu", ["/"] + indexed_robot_name + ["/sensors/xsens_integrated/imu"]),
-            (
-                "odometry",
-                ["/"] + indexed_robot_name + ["/localization/ekf/odometry/local"],
-            ),
+            ("odometry", "agent/goal/odometry_filtered"),
             ("reset", "drive/reset"),
             ("enable", "agent/enable"),
             ("action", "agent/action"),
@@ -104,6 +108,39 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
             ("output_odometry", "odometry_static"),
         ],
     )
+    goal_odometry_node = Node(
+        package="robot_localization",
+        namespace=indexed_robot_name + ["/chassis/agent/goal"],
+        executable="ekf_node",
+        name="ekf_base2odom",
+        parameters=[
+            RewrittenYaml(
+                source_file=os.path.join(
+                    navigation_dir,
+                    "config",
+                    robot_model.perform(context),
+                    "base2odom_3d.yaml",
+                ),
+                # must be specified if using namespaces in node launches
+                root_key=indexed_robot_name + ["/chassis/agent/goal"],
+                param_rewrites={
+                    "publish_tf": "False",
+                    "odom_frame": indexed_robot_name + ["_odom"],
+                    "base_link_frame": indexed_robot_name + ["_base_footprint"],
+                    "world_frame": indexed_robot_name + ["_odom"],
+                },
+                convert_types=True,
+            )
+        ],
+        remappings=[
+            (
+                "in_wheel_odometry",
+                ["/"] + indexed_robot_name + ["/chassis/odometry_static"],
+            ),
+            ("in_imu", ["/"] + indexed_robot_name + ["/sensors/xsens_integrated/imu"]),
+            ("odometry/filtered", "odometry_filtered"),
+        ],
+    )
 
     # Actions - handlers
     hardware_bridge_exit_event_handler = RegisterEventHandler(
@@ -119,6 +156,7 @@ def launch_setup(context: LaunchContext) -> Optional[List[LaunchDescriptionEntit
             [
                 hardware_bridge_node,
                 static_odometry_node,
+                goal_odometry_node,
                 hardware_bridge_exit_event_handler,
             ]
         )
