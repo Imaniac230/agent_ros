@@ -29,6 +29,9 @@ from diffusion_controller.env.locomotion.goal_reaching_env import (
 from spinningup_rl.sac import MLPActorCritic, ReplayBuffer
 from spinningup_rl.gpt2 import GPTConfig
 
+import matplotlib.pyplot as plt
+from PIL import Image
+
 
 class MujocoBridge(Node):
     def __init__(self):
@@ -97,6 +100,10 @@ class MujocoBridge(Node):
             self.get_parameter("use_learned_mode_embedding")
             .get_parameter_value()
             .bool_value
+        )
+        self.declare_parameter("visualize_velocities", False)
+        self._visualize_velocities: bool = (
+            self.get_parameter("visualize_velocities").get_parameter_value().bool_value
         )
 
         self._fl_lock = Lock()
@@ -246,6 +253,8 @@ class MujocoBridge(Node):
         self._mujoco_thread.start()
 
         self._inference_max: int = 0
+
+        self._icr: float = 1 / 0.655
 
         # NOTE: Additional helpers for transformer policies, we are working only with
         # a single env here, so this is greatly simplified.
@@ -551,6 +560,15 @@ class MujocoBridge(Node):
                 agent.load_state_dict(checkpoint["ac"])
                 agent.eval()
 
+        if self._visualize_velocities:
+            self.setup_plot(
+                cfg.algo.target_horizon_len
+                if cfg is not None and self.is_transformer_policy(cfg)
+                else 1
+            )
+            single_step_count: int = 0
+            single_step_target_horizon_len: int = 4
+
         while bool(self._mujoco_running.load()):
             if agent is not None:
                 start = time.time_ns()
@@ -574,8 +592,30 @@ class MujocoBridge(Node):
                 action = self.kinematic_action(env)
                 # NOTE: Scale-up the kinematic action to compensate for the wheel skid losses.
                 # This would be implicitly learned by the agent.
-                # action /= 0.655
+                # FIXME(icr): this is only approximate and not completely correct - should be performed
+                # directly at the kinematics calculation, since only the angular velocity goal component
+                # is scaled
+                # action *= self._icr
             action = action_ema.update(action)
+
+            if self._visualize_velocities:
+                if cfg is not None and self.is_transformer_policy(cfg):
+                    # plot only the full target prediction - first selected action + 3 actions in queue
+                    if len(self._actions) == (cfg.algo.target_horizon_len - 1):
+                        self.update_plot(
+                            np.stack(
+                                [action]
+                                + [a.squeeze().cpu().numpy() for a in self._actions]
+                            )
+                            * env.unwrapped._velocity_limit
+                            / (2.0 * np.pi)
+                        )
+                else:
+                    if single_step_count == 0:
+                        self.update_plot(action[None, :])
+                    single_step_count = (
+                        single_step_count + 1
+                    ) % single_step_target_horizon_len
 
             # print(f"{[f'{a:.6f}' for a in env.data.qacc.flat.copy()[-4:]]}")
             obs, _, _, _, _ = env.step(action)
@@ -649,6 +689,47 @@ class MujocoBridge(Node):
             # print()
 
             time.sleep(env.unwrapped.dt)
+
+    def setup_plot(self, num_points: int):
+        import seaborn as sns
+
+        self.fig, self.ax = plt.subplots(2, 1)
+        self.p_front = self.ax[0].scatter(
+            np.zeros((num_points,)),
+            np.zeros((num_points,)),
+            s=50.0,
+            c=sns.color_palette("magma", n_colors=num_points),
+        )
+        self.ax[0].set_title("Front Axle")
+        self.ax[0].set_ylabel(r"$\omega_{left}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]")
+        self.ax[0].set_aspect("equal", "box")
+        self.ax[0].grid(True, which="both", axis="both")
+        self.ax[0].minorticks_on()
+        self.ax[0].set_ylim([-2, 2])
+        self.ax[0].set_xlim([-2, 2])
+        self.p_rear = self.ax[1].scatter(
+            np.zeros((num_points,)),
+            np.zeros((num_points,)),
+            s=50.0,
+            c=sns.color_palette("magma", n_colors=num_points),
+        )
+        self.ax[1].set_title("Rear Axle")
+        self.ax[1].set_xlabel(r"$\omega_{right}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]")
+        self.ax[1].set_ylabel(r"$\omega_{left}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]")
+        self.ax[1].set_aspect("equal", "box")
+        self.ax[1].grid(True, which="both", axis="both")
+        self.ax[1].minorticks_on()
+        self.ax[1].set_ylim([-2, 2])
+        self.ax[1].set_xlim([-2, 2])
+        self.fig.tight_layout(pad=0)
+
+    def update_plot(self, velocities):
+        self.p_front.set_offsets(np.column_stack((velocities[:, 1], velocities[:, 0])))
+        self.p_rear.set_offsets(np.column_stack((velocities[:, 3], velocities[:, 2])))
+        self.fig.canvas.draw()
+        image_flat = np.asarray(self.fig.canvas.renderer.buffer_rgba())[:, :, :3]
+        image = image_flat.reshape(*reversed(self.fig.canvas.get_width_height()), 3)
+        Image.fromarray(image).save("velocities.png")
 
 
 def main(args=None):
