@@ -3,9 +3,10 @@
 <package format="3">
   <name>agent_ros</name>
   <version>0.0.1</version>
-  <description>TODO: Package description</description>
-  <maintainer email="ubuntu@todo.todo">ubuntu</maintainer>
-  <license>Apache-2.0</license>
+  <description>Agent ROS</description>
+  <author email="tomas.horelican@vut.cz">Tomas Horelican</author>
+  <maintainer email="tomas.horelican@vut.cz">Tomas Horelican</maintainer>
+  <license>MIT</license>
 
   <depend>std_msgs</depend>
   <depend>geometry_msgs</depend>
