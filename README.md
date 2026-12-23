@@ -11,6 +11,7 @@ This repository contains ROS nodes for running the trained [DiTLoCo](https://Ima
     - [Build the ROS bridge](#install_agent_ros)
 - [Usage](#usage)
     - [Run the agent in MuJoCo](#usage_mujoco)
+    - [Hardware deployment notes](#hardware_deployment)
 
 
 ## Requirements <a name="requirements"></a>
@@ -51,3 +52,7 @@ Configuration layouts used for data visualization in plotjuggler and rviz are pr
 ```bash
 . install/setup.bash && ros2 run agent_ros mujoco_bridge_node --ros-args -p device:="cpu" -p random_terrain_reset:=True -p use_learned_mode_embedding:=True -p agent_path:=<path-to-training-folder>
 ```
+
+### Hardware deployment notes <a name="hardware_deployment"></a>
+
+The extra [odometry_filter](https://github.com/Imaniac230/odometry_filter) package and EKF node in hardware launch were only used for additional feedback variant experiments and are not required for the main DiTLoCo implementation.
